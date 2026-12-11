@@ -1,6 +1,6 @@
 # 开发最佳实践
 
-本仓库的“可执行规范”以 `@.trae/rules/core/spec-index.md` 为入口；本文档只保留经验型建议，避免与规则重复。
+统一工程规范由 design 治理，入口见 [go-layout 设计文档](/design/products/firefly/golang/docs/go-layout/README.md)；本文档只保留经验型建议。
 
 ## 开发建议
 
