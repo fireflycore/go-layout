@@ -54,6 +54,12 @@
 
 模板侧的 `buf generate` 只负责当前服务的 Go 代码和 `gateway.manifest.json`；namespace 级 descriptor 的生成与发布由 proto 仓库和 Firefly CLI 单独负责。
 
+### 裸机重启与停机
+
+`run.sh` 按部署目录中的二进制路径查找旧进程，发送 SIGTERM，等待进程完成摘流、请求收尾和日志刷新后再启动新实例；运行工作目录固定为服务部署目录。脚本中 `project_name` 和 `base_path` 按实际部署设置。
+
+每个旧进程默认最多等待 60 秒，可用 `STOP_TIMEOUT_SECONDS=120 bash run.sh` 调整。超时返回失败，保留旧进程供排查，不发送 SIGKILL，也不启动新实例。脚本最后的存活检查只确认新进程没有退出，业务就绪仍须检查管理端口及服务注册状态。
+
 ## 当前框架主线
 
 - 启动托管：`App.Run(ctx)` 进入 `agent.Agent.Run(ctx)`，由 Agent 统一驱动 `gRPC + management + sidecar watch/replay`。
