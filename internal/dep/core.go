@@ -23,6 +23,7 @@ var ProviderSet = wire.NewSet(
 	NewInvocationConnectionManager,
 	NewServiceAuthorityFetchFunc,
 	NewServiceAuthorityProvider,
+	NewServiceAuthorityStatusProvider,
 	NewRemoteServiceManaged,
 	NewUnaryInvoker,
 )

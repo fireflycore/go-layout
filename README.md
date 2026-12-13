@@ -20,23 +20,19 @@
 
 2.  **重命名模块**
 
-    使用提供的脚本将模块名（默认 `go-layout`）替换为你自己的模块名（例如 `github.com/myuser/my-project`）。
-
-    **Windows:**
-    ```cmd
-    .\rename_project.bat github.com/myuser/my-project
-    ```
-
-    **Linux / macOS:**
-    ```bash
-    chmod +x rename_project.sh
-    ./rename_project.sh github.com/myuser/my-project
-    ```
-
-3.  **整理依赖**
+    在未改名的模板根目录使用 Bash（Windows 可用 Git Bash）。完整模块路径用于 Go 导入、Buf 输出和构建信息注入，服务名及部署目录默认使用项目名 `my-project`。
 
     ```bash
-    go mod tidy
+    bash rename_project.sh github.com/myuser/my-project
+    ```
+
+3.  **生成代码、构建并验证**
+
+    准备 Go 1.27.3、Buf、`protoc-gen-gateway-manifest`、Goverter 和 Wire，确保能访问 BSR。生成物不入库，首次构建先生成代码，再整理依赖。
+
+    ```bash
+    GOWORK=off make build
+    GOWORK=off make test
     ```
 
 4.  **准备配置**
@@ -50,7 +46,8 @@
 - `make generate`: 执行 `buf generate` 生成 Go 代码、`dep/protobuf/gen/gateway.manifest.json`，并生成 DTO
 - `make init`: 执行生成链路、`wire ./cmd/server` 和 `go mod tidy`
 - `make run`: 直接执行 `go run ./cmd/server`
-- `make build`: 先执行 `make init`，再注入构建信息并编译服务
+- `make build`: 先执行 `make init`，再注入 Git 提交号和 UTC 构建时间并编译服务。归档构建可传入 `GIT_COMMIT` 和 `BUILD_TIME`；无 Git 元数据时提交号默认为 `dev`
+- `make test`: 基于已生成代码运行 `go test -race -count=1 ./...` 和 `go vet ./...`
 
 模板侧的 `buf generate` 只负责当前服务的 Go 代码和 `gateway.manifest.json`；namespace 级 descriptor 的生成与发布由 proto 仓库和 Firefly CLI 单独负责。
 
@@ -64,7 +61,7 @@
 
 - 启动托管：`App.Run(ctx)` 进入 `agent.Agent.Run(ctx)`，由 Agent 统一驱动 `gRPC + management + sidecar watch/replay`。
 - 服务注册：`internal/server/register.go` 基于 `agent.ServiceOptions + gateway.manifest.json` 组装 `agent.Agent`，服务能力统一由 manifest-first 注册链路提供。
-- 管理端口：`internal/server/managed.go` 暴露 `/health`、`/ready`、`/info`、`/metrics`，并在 `/ready`、`/info` 输出 sidecar 状态摘要。
+- 管理端口：`internal/server/managed.go` 暴露 `/health`、`/ready`、`/info`、`/metrics`，并在 `/ready`、`/info` 输出 sidecar 状态摘要。`/info` 还提供 `build_info` 与 `service_authority`，按请求读取凭证装载、过期及刷新状态，不返回凭证原文，不参与就绪判定。
 - 服务上下文：gRPC unary/stream 入口注入 `go-micro/service.Context`；本地 AppId/InstanceId 来自配置，实际方法来自适配器。必须有用户的用例通过 `service.RequireUserFromContext` 读取用户；允许无用户的用例继续处理可选 `UserContext`。
 - 本地验签：业务入口必须配置 `authz_verification` 并核对签名 `service_app_id/service_method/service_path`，不能用签名反填本地事实。公共业务接口同样需要本跳证明；健康 Check/List/Watch 精确跳过，management HTTP 端口保持独立。
 - 远程调用：`internal/dep/client.go` 保留 `ConnectionManager / UnaryInvoker / RemoteServiceManaged` 模板，新增下游服务时集中登记 `invocation.DNS`。
@@ -74,8 +71,8 @@
 
 ## Context 迁移边界
 
-当前使用 Go `1.27.3`，依赖为 `go-micro v1.7.6`、`go-consul v0.4.7`、`gormx v1.0.5`。签名协议沿用 `v1.7.3`，与更早的旧协议不兼容，须协调签发端及全部在线验签端一起切换或回退，不支持双读和缺字段回退。
+当前使用 Go `1.27.3`，依赖为 `go-micro v1.7.6`、`go-consul v0.4.7`、`gormx v1.0.9`。签名协议沿用 `v1.7.3`，与更早的旧协议不兼容，须协调签发端及全部在线验签端一起切换或回退，不支持双读和缺字段回退。
 
 Demo 创建需要用户上下文；无用户列表返回空结果，不能用服务身份替代用户或删除原有用户过滤。模板不检查用户与服务租户相等，也不代替业务所有权与数据范围规则。
 
-当前保留的本地测试覆盖签名绑定、伪造输入、访问日志脱敏，以及真实 TCP 健康 Check/List/Watch。未完成完整模板生成、Consul、数据库、外部授权提供方或 Envoy 环境联调，也未在本模板复验 bootstrap、取消/超时及并发出站，不代表模板生成后的业务链已经端到端验收。
+当前保留的本地测试覆盖签名绑定、伪造输入、访问日志脱敏、真实 TCP 健康 Check/List/Watch、停机错误处理和管理端凭证状态更新。构建与本地测试不包含 Consul、数据库、外部授权提供方或 Envoy 环境联调，也未在本模板复验 bootstrap、取消/超时及并发出站，不代表模板生成后的业务链已经端到端验收。

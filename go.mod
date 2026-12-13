@@ -3,12 +3,13 @@ module go-layout
 go 1.27.3
 
 require (
+	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.11-20260209202127-80ab13bee0bf.1
 	buf.build/go/protovalidate v1.1.3
 	github.com/fireflycore/go-consul v0.4.7
 	github.com/fireflycore/go-micro v1.7.6
 	github.com/fireflycore/go-redis v0.1.5
 	github.com/fireflycore/go-utils v0.3.9
-	github.com/fireflycore/gormx v1.0.5
+	github.com/fireflycore/gormx v1.0.9
 	github.com/google/uuid v1.6.0
 	github.com/google/wire v0.7.0
 	github.com/grpc-ecosystem/go-grpc-middleware v1.4.0
@@ -25,7 +26,6 @@ require (
 )
 
 require (
-	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.11-20260209202127-80ab13bee0bf.1 // indirect
 	cel.dev/expr v0.25.2 // indirect
 	filippo.io/edwards25519 v1.1.1 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect

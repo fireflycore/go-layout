@@ -68,8 +68,8 @@ github.com/fireflycore/go-redis v0.1.5 h1:rY9vkUoHLumop3uOBjI1UF4MSsHFj5EdCuLiqa
 github.com/fireflycore/go-redis v0.1.5/go.mod h1:rs5TVoVMm6PrBIxi0edrXooEMI2iqIX63+etKPYUSZo=
 github.com/fireflycore/go-utils v0.3.9 h1:0sFDw+MusHZKcJNdBDufVYu/FiRhSDZu5AgBRW7JtU8=
 github.com/fireflycore/go-utils v0.3.9/go.mod h1:NlwInKCmlFFesJuU9tNTEmOwEA3Wq63byonRwv+lEgY=
-github.com/fireflycore/gormx v1.0.5 h1:iYclKnj4dSCgeTa3sQtcKRr9JdQdhy0Jgga4KrO1XiU=
-github.com/fireflycore/gormx v1.0.5/go.mod h1:uWUQLVUrUFMh2XC4nZgbV+Dj6nLpkcsYXc0rmD6rkzw=
+github.com/fireflycore/gormx v1.0.9 h1:5Vys/+v36HtCsz4q3hoB/cInc4fzb+fIsPcGxgYJDNE=
+github.com/fireflycore/gormx v1.0.9/go.mod h1:uWUQLVUrUFMh2XC4nZgbV+Dj6nLpkcsYXc0rmD6rkzw=
 github.com/go-kit/kit v0.8.0/go.mod h1:xBxKIO96dXMWWy0MnWVtmwkA9/13aqxPnvrjFYMA2as=
 github.com/go-kit/kit v0.9.0/go.mod h1:xBxKIO96dXMWWy0MnWVtmwkA9/13aqxPnvrjFYMA2as=
 github.com/go-kit/log v0.1.0/go.mod h1:zbhenjAZHb184qTLMA9ZjW7ThYL0H2mk7Q6pNt4vbaY=

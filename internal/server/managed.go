@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fireflycore/go-consul/agent"
+	"github.com/fireflycore/go-micro/authz"
 	"github.com/fireflycore/go-micro/telemetry"
 )
 
@@ -26,7 +27,7 @@ type AppManagedServer struct {
 }
 
 // NewAppManagedServer 创建管理端口，并把 sidecar 生命周期状态暴露到 ready/info 端点。
-func NewAppManagedServer(bootstrapConfig *conf.BootstrapConfig, provider *telemetry.Providers, sidecarStatusProvider SidecarStatusProvider) *AppManagedServer {
+func NewAppManagedServer(bootstrapConfig *conf.BootstrapConfig, provider *telemetry.Providers, sidecarStatusProvider SidecarStatusProvider, serviceAuthorityStatusProvider authz.ServiceAuthorityStatusProvider) *AppManagedServer {
 	l, e := net.Listen("tcp", net.JoinHostPort("0.0.0.0", strconv.FormatUint(uint64(bootstrapConfig.ManagedPort), 10)))
 	if e != nil {
 		panic(e)
@@ -67,7 +68,8 @@ func NewAppManagedServer(bootstrapConfig *conf.BootstrapConfig, provider *teleme
 				"metrics":  bootstrapConfig.Telemetry.Metrics,
 				"logs":     bootstrapConfig.Telemetry.Logs,
 			},
-			"sidecar": buildSidecarStatus(bootstrapConfig, sidecarStatusProvider),
+			"sidecar":           buildSidecarStatus(bootstrapConfig, sidecarStatusProvider),
+			"service_authority": buildServiceAuthorityStatus(serviceAuthorityStatusProvider),
 		})
 	})
 
@@ -114,6 +116,14 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)
+}
+
+// buildServiceAuthorityStatus 输出当前服务 service token 管理器的安全状态。
+func buildServiceAuthorityStatus(provider authz.ServiceAuthorityStatusProvider) authz.ServiceAuthorityStatus {
+	if provider == nil {
+		return authz.ServiceAuthorityStatus{}
+	}
+	return provider.ServiceAuthorityStatus()
 }
 
 // buildSidecarStatus 把生命周期状态快照转换成管理接口使用的稳定 JSON 结构。

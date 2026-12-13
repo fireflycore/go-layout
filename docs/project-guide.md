@@ -11,7 +11,7 @@
 - **协议优先**：集成 `Buf` 和 `gRPC`，通过 Proto 定义驱动开发，自动生成接口代码和验证逻辑 (`protovalidate`)。
 - **配置管理**：启动时读取 `bootstrap.json` 与 `consul.json`，再通过 Consul Store 统一拉取多环境运行配置。`config` 数据面支持热更新，但当前模板默认只做启动期加载，未内置运行时 `Watcher` 重载链路。
 - **统一运行托管**：默认接入 `go-consul/agent.Agent`，统一托管业务 gRPC、management 端口和 sidecar-agent watch/replay 生命周期。
-- **目标身份链路**：入站由 authz 写入 `x-firefly-authz-sign`，服务侧可按需本地验签；出站由 `go-micro/invocation` 清理旧上下文，并在接入 provider 后覆盖 `x-firefly-service-authority`。
+- **目标身份链路**：入站由 authz 写入 `x-firefly-authz-sign`，业务 gRPC 入口必须本地验签；出站由 `go-micro/invocation` 清理旧上下文，并通过当前服务的 provider 覆盖 `x-firefly-service-authority`。
 - **数据转换**：集成 `Goverter`，自动生成高效的 DTO <-> PO/DO 转换代码，拒绝反射。
 - **统一基础设施**：预置了 `GORM` (MySQL), `Redis`, `Logger` 等常用组件的封装和最佳配置。
 - **示例模块**：内置完整的 `Demo` 模块，展示了从 API 定义到数据库存储的完整链路，作为开发的参考范本。
@@ -20,7 +20,7 @@
 
 ### 1. 环境准备
 确保本地已安装以下工具：
-- **Go** (>= 1.25.1)
+- **Go** (>= 1.27.3)
 - **Buf** (用于 Proto 管理): `npm install -g @bufbuild/buf` 或参考官方文档
 - **Wire** (用于依赖注入): `go install github.com/google/wire/cmd/wire@latest`
 - **Goverter** (用于数据转换): `go install github.com/jmattheis/goverter/cmd/goverter@latest`
@@ -31,16 +31,19 @@
 
 1. **克隆模板**
    ```bash
-   git clone https://github.com/your-org/go-layout.git account-service
+   git clone https://github.com/fireflycore/go-layout.git account-service
    cd account-service
    rm -rf .git  # 移除模板的 git 历史
    git init     # 初始化新仓库
    ```
 
 2. **重命名模块**
-   在 IDE 中全局替换 `go-layout` 为你的模块名（例如 `account-service`）。
-   - 修改 `go.mod`
-   - 修改 `cmd/server/main.go` 等文件中的导入路径
+   ```bash
+   bash rename_project.sh account-service
+   GOWORK=off make build
+   GOWORK=off make test
+   ```
+   也可传入完整模块路径，如 `example.com/team/account-service`。首次构建生成 Proto、网关清单、DTO 和 Wire 装配代码，再运行竞态测试与静态检查。
 
 3. **清理示例代码**
    `Demo` 模块仅供参考。在熟悉架构后，你可以：
@@ -52,18 +55,18 @@
 
 ### 3. 运行服务
 ```bash
-# 直接按当前代码启动服务
+# 按 README 准备本地配置和验签公钥，确保已完成代码生成
 make run
 ```
 当前 `make run` 仅执行 `go run ./cmd/server`，通过 `agent.Agent.Run(ctx)` 启动业务 gRPC、management 端口与 sidecar-agent 生命周期。
 如果你改动了 Proto、DTO 或依赖注入注册，请先执行 `make init`；如只需更新生成代码，也可按需执行 `make generate` 或 `make dto`。
 
 ### 4. 管理端口
-- 默认管理端口来自 `bootstrap.json.managed_port`，未配置时回落到 `bootstrap.json.server_port + 1`。
+- 管理端口由 `bootstrap.json.managed_port` 指定。
 - 常用探针：
   - `GET /health`: 存活检查
   - `GET /ready`: 就绪状态与 sidecar 接管状态
-  - `GET /info`: 构建信息、监听地址、管理端口和 sidecar 快照
+  - `GET /info`: 构建信息、监听地址、管理端口、sidecar 快照和 `service_authority` 凭证状态（不返回 Token 原文）
   - `GET /metrics`: Prometheus 指标
 
 ## 工具链指南
@@ -73,14 +76,13 @@ make run
 - `buf.gen.yaml`: 定义了如何从 Proto 生成 Go 代码和 `gateway.manifest.json`。
 - **生成代码**：通常通过 CI/CD 管道或脚本执行 `buf generate`，生成的 Go 代码和 `dep/protobuf/gen/gateway.manifest.json` 位于 `dep/protobuf/gen`。
 - 模板不提供业务服务级 api-gateway descriptor 配置；namespace descriptor 的生成与发布由 proto 仓库和 Firefly CLI 负责。
-- **服务 token 客户端**：公开 demo 模板不默认生成 `acme.auth.token.v1`。实际业务服务接入 service authority 时，需要在自身 `buf.gen.yaml` 输入中加入 `acme.auth.token.v1`，但 manifest 的 `include_package_prefix` 仍只覆盖当前业务服务包，避免把 auth 的接口注册成当前服务能力。
+- **服务 token 客户端**：模板已生成 `acme.auth.token.v1` 客户端。manifest 的 `include_package_prefix` 只覆盖当前业务服务包，不注册 auth 或 config 的能力。
 
 ### Authz 与 Service Authority
-- `bootstrap.json` 默认不写 `authz_verification`。未配置时 gRPC middleware 只构造 `service.Context`；显式配置后启动阶段会加载 Ed25519 公钥，并对 `x-firefly-authz-sign` 做本地验签。
-- Firefly current 身份入口只使用 `x-firefly-user-authority` 和 `x-firefly-service-authority`。`Authorization` 不作为模板身份入口。
-- `internal/dep/client.go` 的 `NewServiceAuthorityProvider` 是业务服务获取 service token 的统一接入点。业务服务生成 auth token client 后，在这里使用 `ConnectionManager.Dial(...)` 直连 auth 服务调用 `GenerateServiceToken(app_id, app_secret)`，再用 `authz.NewServiceAuthorityToken` 包装返回值。
-- 获取 service token 不能走 `UnaryInvoker` 或 `RemoteServiceManaged`，因为它们会反过来依赖 provider 注入 `x-firefly-service-authority`，容易形成递归依赖。
-- 出站调用由 `go-micro/invocation.UnaryInvoker` 统一处理 metadata：透传用户 authority 和短 TTL authz sign，清理上一跳普通身份 metadata，并在 provider 存在时覆盖当前服务的 service authority。
+- 业务 gRPC 启动前必须加载 `authz_verification` 指定的 Ed25519 公钥，校验本跳 `x-firefly-authz-sign`。健康 Check/List/Watch 精确豁免，管理 HTTP 端口独立。
+- `internal/dep/authority.go` 通过 `BootstrapUnaryInvoker` 调用 `GenerateServiceToken`，仅使用本地应用身份，不依赖需要凭证的业务调用器。
+- 凭证管理器异步获取并刷新 Token。缺少有效凭证时，下游调用失败，但不阻塞本服务注册或健康检查。`/info` 通过只读接口获取当前状态。
+- 业务出站只继承允许的用户凭证，服务凭证由当前服务提供；不转发上一跳的 AuthzSign。
 
 ### Wire (依赖注入)
 - **入口**：`cmd/server/wire.go`

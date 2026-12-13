@@ -1,3 +1,7 @@
+# 归档构建可显式传入 GIT_COMMIT；没有 Git 元数据时保留开发默认值。
+GIT_COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
+BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+
 # 生成dto
 .PHONY: dto
 dto:
@@ -7,12 +11,11 @@ dto:
 .PHONY: generate
 generate:
 	buf generate
-	make dto
+	$(MAKE) dto
 
 # 初始化项目
 .PHONY: init
-init:
-	make generate
+init: generate
 	wire ./cmd/server
 	go mod tidy
 
@@ -23,9 +26,8 @@ run:
 
 # 构建项目
 .PHONY: build
-build:
-	make init
-	go build -ldflags="-s -w -X 'go-layout/internal/server.GitCommit=$$(git rev-parse --short HEAD)' -X 'go-layout/internal/server.BuildTime=$$(date -u +%Y-%m-%dT%H:%M:%SZ)'" -o main ./cmd/server/
+build: init
+	go build -ldflags="-s -w -X 'go-layout/internal/server.GitCommit=$(GIT_COMMIT)' -X 'go-layout/internal/server.BuildTime=$(BUILD_TIME)'" -o main ./cmd/server/
 
 # 提交代码
 .PHONY: push
@@ -37,3 +39,9 @@ push:
 .PHONY: pull
 pull:
 	git pull --rebase gitee main
+
+# 运行测试
+.PHONY: test
+test:
+	go test -race -count=1 ./...
+	go vet ./...

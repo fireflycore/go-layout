@@ -133,7 +133,7 @@ func NewMysql(bootstrapConfig *conf.BootstrapConfig, mysqlConfig *gormx.MysqlCon
 - `internal/server/register.go` 基于 `agent.ServiceOptions + gateway.manifest.json` 构造 `agent.Agent`，服务能力由 manifest-first 注册链路提供。
 - `internal/server/server.go` 通过 `Agent.ConfigureRun(...)` 注入业务 `Serve/Shutdown` 回调。
 - `cmd/server/app.go` 最终调用 `Agent.Run(ctx)`，统一驱动 `gRPC + management + sidecar watch/replay`。
-- `internal/server/managed.go` 暴露 `/health`、`/ready`、`/info`、`/metrics`，其中 `/ready` 和 `/info` 会返回 `agent.Status` 摘要。
+- `internal/server/managed.go` 暴露 `/health`、`/ready`、`/info`、`/metrics`，其中 `/ready` 和 `/info` 会返回 `agent.Status` 摘要。`/info` 还通过 `NewServiceAuthorityStatusProvider` 实时读取凭证状态，不返回 Token 原文，也不改变 `/ready`。
 
 ## 服务上下文
 
@@ -141,24 +141,18 @@ gRPC 服务端入口通过 `gm.NewServiceContextUnaryInterceptor(...)` 注入 `g
 
 - Service 层通过 `service.FromContext(ctx)` 读取用户与服务身份。
 - Biz/Data 层不再解析 gRPC metadata。
-- `authz_verification` 为空时只解析普通 metadata；显式配置后会加载 authz Ed25519 公钥并校验 `x-firefly-authz-sign`。
-- 服务侧本地验签会校验 `target_app_id` 必须等于当前服务的 `app.id`，避免把别的 route 授权结果复用到当前服务。
+- `authz_verification` 和 Ed25519 公钥是业务监听的前置条件。入口校验本跳 `x-firefly-authz-sign`，将 `service_app_id/service_method/service_path` 与本地身份及实际入口核对，不能用签名反填本地事实。
 
 ## 出站调用与服务身份
 
-出站调用统一走 `go-micro/invocation.UnaryInvoker`：
-
-- 透传 `x-firefly-user-authority`，保证用户身份可以贯穿整条链路。
-- 透传短 TTL `x-firefly-authz-sign`，供下一跳 authz 复用身份解析结果，但下一跳仍必须按当前 route 重新做权限判定。
-- 清理上一跳 authz 注入的普通身份和 route/target metadata，避免服务间调用复用上一跳的 `invoke_app_id/target_app_id/route_path/target_path`。
-- `NewServiceAuthorityProvider` 是模板预留的 service token 获取点；实际业务服务生成 `acme.auth.token.v1` client 后，应使用 `ConnectionManager.Dial(...)` 直连 auth 服务调用 `GenerateServiceToken`，再由 `UnaryInvoker` 每跳覆盖 `x-firefly-service-authority`。
-- 获取 service token 时不要使用 `UnaryInvoker` 或 `RemoteServiceManaged`，避免“provider 依赖 invoker，invoker 又依赖 provider”的递归链路。
-- `Authorization` 不属于 Firefly current 身份入口，模板不再注入或读取它。
+- `internal/dep/authority.go` 通过 `BootstrapUnaryInvoker` 仅调用 `GenerateServiceToken`，清空业务身份与元数据，避免凭证获取递归依赖业务调用器。
+- `NewServiceAuthorityProvider` 创建管理器，由 `AppServer` 在 sidecar 生命周期内启动和停止后台刷新。没有有效凭证时业务出站失败，不降级为用户直调。
+- `go-micro/invocation.UnaryInvoker` 根据允许列表构造出站 metadata，按需继承用户凭证，用当前服务的凭证覆盖 `x-firefly-service-authority`，不转发上一跳 `x-firefly-authz-sign`。
 
 ## 总结
 - **Wire** 粘合了所有层级，修改组件依赖关系后必须重新生成。
 - **Bootstrap** 提供 `app/service` 身份、业务端口、管理端口、telemetry 与 sidecar-agent 基础信息。
 - **Conf Loader** 统一走 Consul Store 读取运行期配置，TLS 证书仅保留路径引用；`config` 具备热更新能力，但当前模板默认仅装配启动期加载。
 - **Agent** 统一托管业务服务运行和 sidecar-agent 生命周期，不再使用旧 `ServiceLifecycle/ManagedServer` 主线。
-- **Authz** 默认不强制本地验签；生产接入时通过 `authz_verification` 显式开启，并通过 auth 服务签发 service token。
-- **Makefile** 当前将 `generate/init/run/build` 明确拆分：`run` 只负责启动，生成与依赖整理需要显式执行 `make init`。
+- **Authz** 业务入口强制本地验签；服务凭证由 auth 服务签发。
+- **Makefile** 当前将 `generate/init/run/build/test` 明确拆分：`run` 只负责启动，生成与依赖整理需要显式执行 `make init`。

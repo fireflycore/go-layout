@@ -21,3 +21,5 @@
 .DS_Store
 dep/*
 *_gen.go
+/main
+/nohup.log

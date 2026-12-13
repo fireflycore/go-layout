@@ -59,3 +59,8 @@ func NewServiceAuthorityProvider(bootstrapConfig *conf.BootstrapConfig, fetch au
 	// 返回 manager 后由 AppServer 在 sidecar 生命周期中调用 Start(ctx)，不阻塞服务启动。
 	return provider, nil
 }
+
+// NewServiceAuthorityStatusProvider 把 service token 管理器收窄为管理端口只读状态视图。
+func NewServiceAuthorityStatusProvider(manager authz.ServiceAuthorityManager) authz.ServiceAuthorityStatusProvider {
+	return manager
+}
