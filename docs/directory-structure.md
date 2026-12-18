@@ -7,6 +7,7 @@
 ```markdown
 ├── cmd/                        # 应用程序入口
 │   └── server/
+│       ├── app.go              # [核心] 启动摘要和退出错误处理
 │       ├── main.go             # [核心] 程序主入口，负责初始化配置、日志和应用生命周期
 │       ├── wire.go             # [核心] Wire 依赖注入定义文件
 │       └── wire_gen.go         # [生成] Wire 生成的代码，不要手动修改
@@ -22,6 +23,7 @@
 │   ├── conf/                   # [配置] 配置加载与解析逻辑
 │   ├── data/                   # [数据] 数据访问层 (Data Access)
 │   ├── dep/                    # [依赖] 基础设施适配层 (Infrastructure)
+│   ├── error/                  # [业务] 业务错误定义
 │   ├── dto/                    # [转换] DTO 注册与入口
 │   ├── server/                 # [服务] gRPC、management、sidecar 生命周期托管
 │   └── service/                # [接口] 应用服务层 (Application Service)
@@ -42,19 +44,21 @@
 - `model/`: **[开发区]** 定义领域对象 (DO)。
   - `demo.go`: 示例领域对象。
 - `repo/`: **[开发区]** 定义数据访问接口 (Repository Interfaces)。**注意：这里只定义接口，实现在 `data` 层。**
-  - `demo.go`: `DemoRepo` 接口定义。
+  - `demo.go` 定义 `DemoRepo`。
+  - `transaction.go` 定义跨仓储事务接口和事务上下文键。
 - `core.go`: **[配置]** Wire ProviderSet，注册本层的所有 UseCase。
 - `demo.go`: **[开发区]** `DemoUseCase` 实现，编排业务逻辑。
 
 ### 2. `internal/data` (数据访问层)
-**职责**：实现 `biz/repo` 中定义的接口，负责具体的数据持久化（MySQL, Redis 等）。
+数据层实现 `biz/repo` 中定义的接口，管理 PostgreSQL 连接、Redis 客户端和配置存储。
 
 - `entity/`: **[开发区]** 定义持久化对象 (PO)，即数据库表结构映射 (GORM Model)。
   - `demo.go`: `Demo` 表结构定义。
-- `core.go`: **[配置]** Wire ProviderSet，注册本层的所有 Repo 实现。
-- `data.go`: **[基础设施]** 数据库、Redis、Consul Store 客户端的初始化与连接管理。
+- `core.go` 注册仓储、普通事务执行器和事件事务管理器。
+- `transaction.go` 提供跨仓储事务 `ExecTx` 和独立事务 `ExecRootTx`。
+- `data.go`: **[基础设施]** PostgreSQL、Redis、可选 NATS 和 Consul Store 的初始化与连接管理。
+- `rs_config.go` 优先通过 `config.Client` 读取当前环境的配置原文，未注入客户端时使用 `config.Store`。
 - `demo.go`: **[开发区]** `DemoRepo` 的具体实现 (DAO)。
-- `transaction.go`: 事务支持实现。
 
 ### 3. `internal/service` (应用服务层)
 **职责**：实现 gRPC 接口，处理请求参数验证，调用 `biz` 层逻辑，返回响应。
@@ -62,7 +66,7 @@
 - `core.go`: **[配置]** Wire ProviderSet，注册本层的所有 Service。
 - `demo.go`: **[开发区]** `DemoService` 实现，直接对应 Proto 定义的 Service。
   - 这里进行 `protovalidate` 参数校验。
-  - 这里读取 gRPC middleware 注入的 `go-micro/service.Context`，不再解析 metadata。
+  - 将请求上下文传给 Biz，由需要用户身份的用例调用 `service.RequireUserFromContext`。
 
 ### 4. `internal/server` (服务启动层)
 **职责**：构建和启动 gRPC 服务器、management 端口，并把 sidecar 生命周期接入统一托管入口。
@@ -78,9 +82,8 @@
 
 - `bootstrap.go`: 引导配置加载，统一装配 `app/kernel/service/logger/telemetry`、业务端口、管理端口和 sidecar-agent 配置。
 - `consul.go`: 读取 `conf/consul.json`，创建 Consul 连接所需的基础配置。
-- `mysql.go`, `redis.go`: 组件配置加载器。
-  - 启动阶段基于 `microConfig.Store` 直连 Consul Store 拉取配置。
-  - 当前模板默认不提供本地 `mysql.json/redis.json` 热切换模式。
+- `postgres.go` 和 `redis.go` 在服务启动时从 Consul Store 加载 `database/postgres` 和 `database/redis`。`nats.go` 从同一个 Store 读取可选的 `messaging/nats`。
+- `postgres_test.go` 通过内存 Store 检查应用、环境、配置键、加密内容解码和错误处理。
 
 ### 6. `internal/dep` (依赖适配层)
 **职责**：封装第三方库或基础设施，防止外部依赖污染业务代码。

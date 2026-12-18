@@ -40,6 +40,9 @@
     - 修改 `conf/bootstrap.json`，填写 `app`、`service`、端口、sidecar-agent、logger 与 telemetry 基础信息。
     - 准备独立 AuthzSign Ed25519 公钥并配置 `authz_verification.public_key_path/kid/issuer`；示例只提供路径，不包含密钥。缺失配置或公钥加载失败时，业务 gRPC 在监听前启动失败。
     - 修改 `conf/consul.json`，填写 Consul 地址、协议、数据中心与令牌。
+    - 在当前应用和环境的 Consul Store 中准备 `database/postgres` 和 `database/redis`。模板使用 PostgreSQL，启动时读取这两个数据库配置键。沿用旧模板配置的服务需先准备 PostgreSQL 配置和业务表，切换配置不会迁移数据。
+    - 使用消息总线时，通过 Config 发布 `messaging/nats`，填写 `address`、`username`、`password`、`tls`。Wire 在进程内复用一条连接，未配置时跳过。依赖事件的服务需将连接改为必填，在代码中用 `adapter.RegisterEvents` 和 `Catalog.Bindings` 声明发布、订阅与回执，并预先配置对应的 JetStream 资源。
+    - 默认关闭自动迁移。保留 Demo 时，表名固定为 `demo`，UUID 主键默认值依赖数据库中的 `uuidv7()` 函数，详见[配置管理](docs/architecture.md#配置管理实现)。
 
 ### 常用命令
 
@@ -59,7 +62,7 @@
 
 ## 当前框架主线
 
-- 启动托管：`App.Run(ctx)` 进入 `agent.Agent.Run(ctx)`，由 Agent 统一驱动 `gRPC + management + sidecar watch/replay`。
+- `App.Run(ctx)` 通过 `AppServer.Run(ctx)` 启动服务凭证刷新，再交给 `agent.Agent.Run(ctx)` 托管 gRPC、管理端口和 sidecar watch/replay。
 - 服务注册：`internal/server/register.go` 基于 `agent.ServiceOptions + gateway.manifest.json` 组装 `agent.Agent`，服务能力统一由 manifest-first 注册链路提供。
 - 管理端口：`internal/server/managed.go` 暴露 `/health`、`/ready`、`/info`、`/metrics`，并在 `/ready`、`/info` 输出 sidecar 状态摘要。`/info` 还提供 `build_info` 与 `service_authority`，按请求读取凭证装载、过期及刷新状态，不返回凭证原文，不参与就绪判定。
 - 服务上下文：gRPC unary/stream 入口注入 `go-micro/service.Context`；本地 AppId/InstanceId 来自配置，实际方法来自适配器。必须有用户的用例通过 `service.RequireUserFromContext` 读取用户；允许无用户的用例继续处理可选 `UserContext`。
@@ -71,8 +74,10 @@
 
 ## Context 迁移边界
 
-当前使用 Go `1.27.3`，依赖为 `go-micro v1.7.6`、`go-consul v0.4.7`、`gormx v1.0.9`。签名协议沿用 `v1.7.3`，与更早的旧协议不兼容，须协调签发端及全部在线验签端一起切换或回退，不支持双读和缺字段回退。
+当前使用 Go `1.27.3`，依赖 `go-micro v1.7.6`、`go-consul v0.4.8`、`go-redis v0.1.6`、`go-utils v0.3.10`、`gormx v1.0.10` 和 `go-event-driven v0.1.2`。签名协议沿用 `v1.7.3`，与更早的旧协议不兼容，须协调签发端及全部在线验签端一起切换或回退，不支持双读和缺字段回退。
 
-Demo 创建需要用户上下文；无用户列表返回空结果，不能用服务身份替代用户或删除原有用户过滤。模板不检查用户与服务租户相等，也不代替业务所有权与数据范围规则。
+Demo 创建要求可信用户身份。缺少用户时，列表直接返回空分页，创建返回未认证错误。列表按用户和应用过滤，详情、更新、删除按主键定位，统计仅按可选状态过滤。实际服务需要按业务补充所有权和租户范围校验。
 
-当前保留的本地测试覆盖签名绑定、伪造输入、访问日志脱敏、真实 TCP 健康 Check/List/Watch、停机错误处理和管理端凭证状态更新。构建与本地测试不包含 Consul、数据库、外部授权提供方或 Envoy 环境联调，也未在本模板复验 bootstrap、取消/超时及并发出站，不代表模板生成后的业务链已经端到端验收。
+仓储统一调用 `Data.DB(ctx)`。单次写入直接使用 GORM，单仓储多步操作使用 `db.Transaction`，跨仓储操作由业务入口调用 `repo.Transaction.ExecTx`。事件与分布式事务按需使用 `gormx/tx`。详见[数据流与事务](docs/data-flow.md)。
+
+本地测试使用内存 Store 和模拟 SQL 连接验证 PostgreSQL 配置读取、UUID 回填、事务和行锁，还覆盖签名绑定、伪造输入、访问日志脱敏、真实 TCP 健康 Check/List/Watch、停机错误处理和管理端凭证状态更新。构建与本地测试不包含 Consul、数据库、外部授权提供方或 Envoy 环境联调，也未在本模板复验 bootstrap、取消/超时及并发出站，不代表模板生成后的业务链已经端到端验收。

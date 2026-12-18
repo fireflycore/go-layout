@@ -27,7 +27,7 @@
       UserId      string `json:"user_id" gorm:"type:uuid;index;"`
       // ...
   }
-  func (Demo) Table() string { return "demo" }
+  func (Demo) TableName() string { return "demo" }
   ```
 - **职责**：只负责定义数据存储格式，不包含业务逻辑。
 
@@ -47,7 +47,7 @@
   ```go
   type DemoRepo interface {
       CreateDemo(ctx context.Context, row *entity.Demo) error
-      GetDemoList(...) *pb.DemoList
+      GetDemoList(ctx context.Context, user *service.UserContext, request *pb.GetDemoListRequest) ([]*entity.Demo, int64)
       // ...
   }
   ```
@@ -56,7 +56,7 @@
 - **接口实现** (`internal/data/demo.go`)：
   ```go
   type demoRepo struct { data *Data }
-  func (uc *demoRepo) CreateDemo(...) error { ... }
+  func (r *demoRepo) CreateDemo(ctx context.Context, row *entity.Demo) error { ... }
   ```
   *注意：实现在 Data 层，意味着“数据层负责满足业务层的数据需求”。*
 
@@ -70,6 +70,8 @@
   // goverter:converter
   type DemoConvert interface {
       ToCreate(row *pb.CreateDemoRequest) *entity.Demo
+      ToRow(row *entity.Demo) *pb.Demo
+      ToList(rows []*entity.Demo) []*pb.Demo
   }
   ```
 - **生成产物**：`dep/dto/demo.go`（由 `goverter` 生成，推荐执行 `make dto`）。

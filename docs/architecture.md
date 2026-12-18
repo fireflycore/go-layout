@@ -18,7 +18,7 @@
 
 ```go
 // cmd/server/wire.go
-func wireApp() (*App, error) {
+func wireApp() (*App, func(), error) {
     panic(wire.Build(
         dep.ProviderSet,
         conf.ProviderSet,
@@ -38,15 +38,24 @@ func wireApp() (*App, error) {
 *   **`internal/data/core.go`**:
     ```go
     var ProviderSet = wire.NewSet(
-        NewConsul,
-        NewRedis,
-        NewMysql,
-        NewConfigStore,
         NewData,
+        NewPostgres,
+        NewRedis,
+        NewNATS,
+
+        NewConsul,
+        NewConfigStore,
+        NewConfigClient,
+        NewConfigRepo,
+
+        NewTxManager,
+        NewTransaction,
 
         NewDemoRepo,
     )
     ```
+
+    [NewTxManager](../internal/data/data.go) 为事件和分布式事务提供 `*tx.Manager`。普通业务跨仓储时使用 [NewTransaction](../internal/data/transaction.go) 提供的 `repo.Transaction`。Wire 根据构造函数参数按需装配依赖。具体用法见[本地事务](data-flow.md#本地事务)。
 
 *   **`internal/biz/core.go`**:
     ```go
@@ -72,10 +81,10 @@ func wireApp() (*App, error) {
 
 ## 配置管理实现
 
-`go-layout` 的配置系统已经统一到 `bootstrap + consul + Store.LoadStoreConfig` 模型：启动时读取引导配置，然后直连 Consul Store 拉取运行期配置。`config` 数据面本身支持 `Store.Get + Watcher.Watch`，但当前模板默认只装配启动期读取链路。
+服务启动时先读取本地引导配置，再调用 `config.LoadStoreConfig` 从 Consul Store 加载运行配置。模板默认只在启动时加载，运行期监听需另行接入 `Watcher.Watch`。
 
 ### 1. 引导配置 (Bootstrap)
-一切始于 `conf/bootstrap.json`。这是服务启动时读取的第一个文件，定义了服务身份、监听端口、sidecar 与 telemetry 基础信息。
+服务启动时先读取 `conf/bootstrap.json`，获取服务身份、监听端口、sidecar 与 telemetry 基础信息。`sidecar_agent` 是必填对象，使用本机默认地址和默认 manifest 路径时可填 `{}`。漏写或填 `null` 会在创建 Sidecar Agent 时触发 panic。
 
 ```json
 {
@@ -102,29 +111,27 @@ func wireApp() (*App, error) {
 }
 ```
 
-### 2. 配置加载器 (Conf Loader)
-位于 `internal/conf/`。
-例如 `mysql.go` 定义了如何加载 MySQL 配置：
-- **引导配置**：读取 `conf/consul.json`，创建 Consul Client 和 `microConfig.Store`。
-- **运行期配置**：根据 `bootstrap.json` 中的 `app.id/app.env/app.secret`，通过 `LoadStoreConfig` 从 Consul Store 拉取 `mysql`、`redis` 等配置。
-- **TLS 口径**：TLS 字段直接使用证书文件路径，不再支持把证书正文下发到配置里后由模板落盘。
-- **注意**：`config` 数据面支持热更新，但当前模板默认仅在服务启动时加载一次；如需热更新，需要业务服务显式接入 `Watcher` 并实现组件重载策略。
+### 2. 配置加载器
 
-### 3. 在代码中使用配置
-配置加载后，通常通过依赖注入传递给 Data 层。
-例如 `internal/data/data.go`:
+服务启动时读取 `conf/consul.json`，创建 Consul 客户端和配置 Store。配置加载器使用 `bootstrap.json` 中的 `app.id` 和 `app.env` 定位配置。若配置已加密，`config.LoadStoreConfig` 使用 `app.secret` 解密。TLS 配置引用证书文件路径。
 
-```go
-func NewMysql(bootstrapConfig *conf.BootstrapConfig, mysqlConfig *gormx.MysqlConfig) (*gorm.DB, error) {
-    mysqlConfig.WithLoggerConsole(bootstrapConfig.Logger.Console)
-    mysqlConfig.WithAutoMigrate(false)
-    db, err := gormx.NewMysql(mysqlConfig)
-    if err != nil {
-        return nil, err
-    }
-    return db.DB, nil
-}
-```
+| 加载器 | 分组 | 键 | 返回类型 |
+| --- | --- | --- | --- |
+| [NewPostgresConfig](../internal/conf/postgres.go) | `database` | `postgres` | `*gormx.PostgresConfig` |
+| [NewRedisConfig](../internal/conf/redis.go) | `database` | `redis` | `*redis.Config` |
+| [NewNATSConfig](../internal/conf/nats.go) | `messaging` | `nats` | `*natsx.Config` |
+
+`messaging/nats` 可选。设置后 [NewNATS](../internal/data/data.go) 通过双向 TLS 建立连接，所有使用方共享 `*nats.Conn`。`main` 在成功装配后执行 `defer cleanup()`。后续装配失败时 Wire 自动关闭连接。
+
+数据库配置缺失或解码失败时，服务启动失败。模板只在启动时初始化连接。运行期热更新需要业务服务接入 `Watcher` 并实现组件重载。
+
+运行期读取配置时，业务层可注入 [repo.ConfigRepo](../internal/biz/repo/rs_config.go)。[GetConfig](../internal/data/rs_config.go) 固定使用当前服务的环境，优先通过 Client 读取原文，未提供 Client 时使用 Store。读取失败时直接返回错误。
+
+### 3. PostgreSQL 连接与表结构
+
+Wire 把 `*gormx.PostgresConfig` 注入 [NewPostgres](../internal/data/data.go)。该函数注册业务实体及日志身份读取器，创建连接池。各仓储使用 `Data.DB(ctx)` 选择当前事务或默认连接。
+
+Demo 通过 `TableName()` 固定使用 `demo` 表。旧库若使用默认复数表名 `demos` 或带前缀的表名，切换前需核对表名和存量数据。普通启动保持 `WithAutoMigrate(false)`。首次建表或变更表结构时，在受控初始化流程中使用 `internal/data/entity` 下的实体和 gormx 自动迁移。Demo 嵌入的 `gormx.TableUUID` 使用 `uuidv7()` 作为数据库默认值，插入时由 PostgreSQL 返回主键。
 
 ## 运行托管实现
 
@@ -132,21 +139,22 @@ func NewMysql(bootstrapConfig *conf.BootstrapConfig, mysqlConfig *gormx.MysqlCon
 
 - `internal/server/register.go` 基于 `agent.ServiceOptions + gateway.manifest.json` 构造 `agent.Agent`，服务能力由 manifest-first 注册链路提供。
 - `internal/server/server.go` 通过 `Agent.ConfigureRun(...)` 注入业务 `Serve/Shutdown` 回调。
-- `cmd/server/app.go` 最终调用 `Agent.Run(ctx)`，统一驱动 `gRPC + management + sidecar watch/replay`。
+- `cmd/server/app.go` 调用 `AppServer.Run(ctx)`。服务凭证开始后台刷新后，`Agent.Run(ctx)` 统一托管 gRPC、管理端口与 sidecar watch/replay。
+- 后续构造函数返回错误时，Wire 按构造顺序的逆序回收已创建的监听器、NATS、Redis、数据库连接池和[遥测](../internal/dep/telemetry.go)。正常退出时，`AppServer` 先处理在途请求，进程记录停机日志后再执行 Wire 的清理回调。
 - `internal/server/managed.go` 暴露 `/health`、`/ready`、`/info`、`/metrics`，其中 `/ready` 和 `/info` 会返回 `agent.Status` 摘要。`/info` 还通过 `NewServiceAuthorityStatusProvider` 实时读取凭证状态，不返回 Token 原文，也不改变 `/ready`。
 
 ## 服务上下文
 
 gRPC 服务端入口通过 `gm.NewServiceContextUnaryInterceptor(...)` 注入 `go-micro/service.Context`。
 
-- Service 层通过 `service.FromContext(ctx)` 读取用户与服务身份。
+- Service 校验请求并传递上下文。Biz 通过 `service.FromContext(ctx)` 读取可选身份，创建等必须有用户的操作使用 `service.RequireUserFromContext(ctx)`。
 - Biz/Data 层不再解析 gRPC metadata。
 - `authz_verification` 和 Ed25519 公钥是业务监听的前置条件。入口校验本跳 `x-firefly-authz-sign`，将 `service_app_id/service_method/service_path` 与本地身份及实际入口核对，不能用签名反填本地事实。
 
 ## 出站调用与服务身份
 
 - `internal/dep/authority.go` 通过 `BootstrapUnaryInvoker` 仅调用 `GenerateServiceToken`，清空业务身份与元数据，避免凭证获取递归依赖业务调用器。
-- `NewServiceAuthorityProvider` 创建管理器，由 `AppServer` 在 sidecar 生命周期内启动和停止后台刷新。没有有效凭证时业务出站失败，不降级为用户直调。
+- `NewServiceAuthorityProvider` 创建管理器，由 `AppServer` 在 sidecar 注册前启动后台刷新。摘流后先处理在途请求，再停止刷新并关闭出站连接。没有有效凭证时业务出站失败，不降级为用户直调。
 - `go-micro/invocation.UnaryInvoker` 根据允许列表构造出站 metadata，按需继承用户凭证，用当前服务的凭证覆盖 `x-firefly-service-authority`，不转发上一跳 `x-firefly-authz-sign`。
 
 ## 总结

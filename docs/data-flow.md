@@ -1,150 +1,48 @@
-# 数据流转详解
+# Demo 请求与本地事务
 
-本文档以模板中的 `Demo` 模块为例，详细解析 `go-layout` 中一次完整请求的数据流转过程。通过追踪代码执行路径，帮助你理解各层级如何协作。
+Service 负责校验请求，Biz 处理用户身份和业务编排，Data 通过 [Data.DB(ctx)](../internal/data/data.go) 访问 PostgreSQL。
 
-## 整体架构流向图
+## 本地事务
 
-```mermaid
-graph TD
-    Client[客户端/外部请求] -->|gRPC| Server[internal/server]
-    Server -->|Dispatch| Service[internal/service/demo.go]
-    
-    subgraph "Application Layer"
-    Service -->|Validate| ProtoValidate[参数验证]
-    Service -->|Context| ServiceContext[读取 service.Context]
-    Service -->|Call| Biz[internal/biz/demo.go]
-    end
-    
-    subgraph "Domain Layer"
-    Biz -->|Logic| BizLogic[业务逻辑处理]
-    Biz -->|Convert| Convert[internal/biz/convert]
-    end
-    
-    subgraph "Data Layer"
-    Biz -->|Interface| RepoInterface[internal/biz/repo/demo.go]
-    RepoInterface -.->|Implement| RepoImpl[internal/data/demo.go]
-    RepoImpl -->|ORM| GORM[GORM / Database]
-    end
-```
+| 场景 | 入口 | 示例 |
+| --- | --- | --- |
+| 单次读写 | `r.data.DB(ctx)` | 创建、删除、详情 |
+| 单仓储多步操作 | `db.Transaction(fn)` | 锁定记录、比较字段并更新 |
+| 跨仓储操作 | `repo.Transaction.ExecTx` | 由业务起点决定提交或回滚 |
+| 需要独立提交后再通知外部服务 | `repo.Transaction.ExecRootTx` | 已有外层事务时拒绝执行 |
+| 事件或分布式事务接入 | `gormx/tx.Manager` | 业务记录和 Outbox 需要同库提交时使用 |
 
-## 场景一：创建数据 (Write Path)
-以 `CreateDemo` 接口为例，展示数据从 API 到数据库的写入流程。
+[ExecTx](../internal/data/transaction.go) 复用已有的本地事务或同库事件事务。回调内向所有仓储传递回调收到的上下文。回调结束后恢复使用外层上下文。跨库或已失效的事件事务会让写入失败，避免意外写入默认连接。
 
-### 1. Service 层 (入口)
-**文件**: `internal/service/demo.go`
-**方法**: `CreateDemo`
+### 更新
+
+[UpdateDemo](../internal/data/demo.go) 先检查 `r.data.DB(ctx)` 返回的错误，避免 GORM 开启事务时覆盖跨库或过期错误。随后在 `db.Transaction` 中用 `SELECT … FOR UPDATE` 锁定目标行，比较字段并写入。已有外层事务时，GORM 使用保存点，最终提交仍由外层决定。
+
+`UpdateDemo` 使用 `structx.DiffStruct` 比较主键以外的字段，按 Demo 协议忽略空字符串和数值零。没有有效变更时跳过写入。如果业务需要显式清空字段，应先让请求协议能区分未传和值为空。
+
+### 创建与删除
+
+`CreateDemo` 通过 `service.RequireUserFromContext` 获取可信用户，由 `ToCreate` 将请求转成实体，再补齐用户、应用和租户字段。PostgreSQL 通过 `uuidv7()` 生成主键，GORM 将其回填到实体。
 
 ```go
-func (srv *DemoService) CreateDemo(ctx context.Context, request *pb.CreateDemoRequest) (*pb.CreateDemoResponse, error) {
-    // 1. 参数验证 (基于 Proto 定义的规则)
-    if err := protovalidate.Validate(request); err != nil { ... }
-
-    // 2. ServiceContext 由 gRPC middleware 提前写入 ctx
-    sc, err := requireServiceContext(ctx)
-    if err != nil { return nil, err }
-
-    // 3. 调用业务逻辑
-    if err := srv.uc.CreateDemo(ctx, sc, request); err != nil { ... }
-    
-    return &pb.CreateDemoResponse{}, nil
+func (r *demoRepo) CreateDemo(ctx context.Context, row *entity.Demo) error {
+    return r.data.DB(ctx).Create(row).Error
 }
 ```
 
-### 2. Biz 层 (业务编排)
-**文件**: `internal/biz/demo.go`
-**方法**: `CreateDemo`
+`DeleteDemo` 按主键软删除。创建、更新、删除和单行详情均保留数据库错误。详情和更新遇到不存在或已软删除的记录时返回 [DemoNotFound](../internal/error/error.go)。
 
-```go
-func (uc *DemoUseCase) CreateDemo(ctx context.Context, sc *service.Context, request *pb.CreateDemoRequest) error {
-    // 1. 数据转换: DTO (Request) -> PO (Entity)
-    // 使用定义在 internal/biz/convert/demo.go 的接口，由 goverter 生成实现
-    row := uc.dto.ToCreate(request)
-    
-    // 2. 填充业务字段 (如审计信息)
-    row.AppId = sc.AppId
-    row.UserId = sc.UserId
-    row.TenantId = sc.TenantId
+## 列表与详情
 
-    // 3. 调用 Repo 接口保存
-    return uc.repo.CreateDemo(ctx, row)
-}
-```
+`GetDemoList` 缺少用户身份时直接返回空分页。正常请求按用户和应用过滤，支持标题搜索，按排序值和主键稳定分页。计数失败时总数为零，列表读取失败时保留已查到的总数。`GetDemoCount` 仅按可选状态统计，读取失败时返回零。这两种展示结果不应用于授权或写入决策。
 
-### 3. Data 层 (持久化)
-**文件**: `internal/data/demo.go`
-**方法**: `CreateDemo`
+Data 将查询结果读入 `entity.Demo`。Biz 调用 [DemoConvert](../internal/biz/convert/demo.go) 的 `ToRow` 或 `ToList` 生成 Proto 响应。这样 GORM 只解析业务表字段，未查询的 `Author` 保持为空。
 
-```go
-func (uc *demoRepo) CreateDemo(ctx context.Context, row *entity.Demo) error {
-    // 1. 执行数据库操作 (GORM)
-    // entity.Demo 映射了数据库表结构
-    return uc.data.db.DB.WithContext(ctx).Create(row).Error
-}
-```
-
----
-
-## 场景二：查询列表 (Read Path - 性能优化)
-以 `GetDemoList` 接口为例，展示 **DTO 穿透** 模式。为了查询性能，我们允许 Data 层直接构建并返回 DTO，跳过不必要的 PO -> DO -> DTO 转换。
-
-### 1. Service 层
-**文件**: `internal/service/demo.go`
-**方法**: `GetDemoList`
-
-```go
-func (srv *DemoService) GetDemoList(...) {
-    // ... 验证 ...
-    // 直接返回 Biz 层提供的结果
-    sc, err := requireServiceContext(ctx)
-    if err != nil { return nil, err }
-
-    return srv.uc.GetDemoList(ctx, sc, request), nil
-}
-```
-
-### 2. Biz 层
-**文件**: `internal/biz/demo.go`
-**方法**: `GetDemoList`
-
-```go
-func (uc *DemoUseCase) GetDemoList(ctx context.Context, sc *service.Context, request *pb.GetDemoListRequest) *pb.GetDemoListResponse {
-    // 纯查询操作，无复杂业务逻辑，直接透传调用 Repo
-    return uc.repo.GetDemoList(ctx, sc, request)
-}
-```
-
-### 3. Data 层
-**文件**: `internal/data/demo.go`
-**方法**: `GetDemoList`
-
-```go
-func (uc *demoRepo) GetDemoList(ctx context.Context, sc *service.Context, request *pb.GetDemoListRequest) *pb.GetDemoListResponse {
-    var raw pb.GetDemoListResponse // 直接使用 Proto 定义的 DTO 作为结果集容器
-
-    // 构建查询
-    sql := uc.data.db.DB.WithContext(ctx).Model(&entity.Demo{})
-    // ... Where 条件，可按需结合 sc 补充租户/应用过滤 ...
-    
-    // 执行查询，GORM 会自动将结果映射到 raw.List 中
-    // 注意：这里利用了 GORM 的智能映射或需要确保字段名兼容
-    sql.Find(&raw.List)
-
-    return &raw
-}
-```
-
-## 关键代码设计点
-
-1.  **服务上下文由中间件统一注入**：gRPC 中间件负责构造 `go-micro/service.Context` 并写入 `ctx`；Service 层读取后按需传给 Biz/Data，不再显式解析 metadata，也不再使用旧 `invocation.UserContextMeta`。
-2.  **接口隔离**：Biz 层只依赖 `repo.DemoRepo` 接口（定义在 `internal/biz/repo`），不依赖 `internal/data` 的具体实现。这使得单元测试时可以轻松 Mock Repo。
-3.  **转换器 (Converter)**：`uc.dto.ToCreate` 是通过 `goverter` 自动生成的。在 `internal/biz/convert/demo.go` 中定义接口，生成的代码位于 `dep/dto/`。这避免了手写繁琐的 struct 赋值代码。
-4.  **读写分离策略**：
-    *   **写入**：严格经过 PO 转换，确保数据完整性和约束。
-    *   **读取**：灵活处理，允许直接返回 DTO 以减少对象拷贝开销，特别是在列表查询场景。
+修改转换接口后执行 `make dto`，修改依赖注入后执行 `wire ./cmd/server`。事务和查询回归测试见 [demo_test.go](../internal/data/demo_test.go)。
 
 ## 身份与授权上下文流转
 
-当前模板只使用 Firefly current 身份头：
+当前模板使用以下 Firefly 身份头。
 
 ```text
 x-firefly-user-authority

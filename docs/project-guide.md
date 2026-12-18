@@ -1,9 +1,7 @@
 # Firefly Go Layout (Service Template)
 
 ## 项目概述
-`go-layout` 是 **Firefly 微服务框架** 的官方 Go 语言项目模板。它不仅仅是一个代码骨架，更是一套经过生产环境验证的最佳实践集合。
-
-本模板旨在为开发者提供一个**开箱即用**、**结构清晰**、**易于扩展**的微服务起点。它预置了微服务开发所需的通用基础设施，让开发者能够专注于业务逻辑的实现。
+`go-layout` 是 Firefly 的 Go 微服务模板。可通过 Demo 模块了解请求校验、身份读取、数据访问和事务处理。
 
 ### 核心特性
 - **标准分层架构**：基于 DDD（领域驱动设计）思想，清晰划分 `Service` (接口)、`Biz` (业务)、`Data` (数据) 层。
@@ -13,7 +11,7 @@
 - **统一运行托管**：默认接入 `go-consul/agent.Agent`，统一托管业务 gRPC、management 端口和 sidecar-agent watch/replay 生命周期。
 - **目标身份链路**：入站由 authz 写入 `x-firefly-authz-sign`，业务 gRPC 入口必须本地验签；出站由 `go-micro/invocation` 清理旧上下文，并通过当前服务的 provider 覆盖 `x-firefly-service-authority`。
 - **数据转换**：集成 `Goverter`，自动生成高效的 DTO <-> PO/DO 转换代码，拒绝反射。
-- **统一基础设施**：预置了 `GORM` (MySQL), `Redis`, `Logger` 等常用组件的封装和最佳配置。
+- 模板通过 `gormx` 连接 PostgreSQL，通过 `Data.DB(ctx)` 复用调用方事务。服务启动时从 Consul Store 读取 `database/postgres` 和 `database/redis`，以及可选的 `messaging/nats`。
 - **示例模块**：内置完整的 `Demo` 模块，展示了从 API 定义到数据库存储的完整链路，作为开发的参考范本。
 
 ## 快速开始
@@ -48,9 +46,9 @@
 3. **清理示例代码**
    `Demo` 模块仅供参考。在熟悉架构后，你可以：
    - 删除 `internal/biz/demo.go`, `internal/biz/model/demo.go`, `internal/biz/repo/demo.go`
-   - 删除 `internal/data/demo.go`, `internal/data/entity/demo.go`
+   - 删除 `internal/data/demo.go`、`internal/data/demo_test.go` 和 `internal/data/entity/demo.go`，并从 `NewPostgres` 的表清单中移除 `entity.Demo`
    - 删除 `internal/service/demo.go`
-   - 删除 `internal/biz/convert/demo.go`
+   - 删除 `internal/biz/convert/demo.go` 和 `internal/dto/demo.go`，同步调整各层 ProviderSet、gRPC 服务注册、测试和 `internal/error` 下的示例错误。
    - **注意**：删除后需要重新运行 `wire ./cmd/server`（或执行 `make init`）生成依赖注入代码。
 
 ### 3. 运行服务

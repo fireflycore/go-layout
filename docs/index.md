@@ -10,6 +10,6 @@
 - [Protovalidate 速查](protovalidate.md)
 - 当前 authz / service authority 接入口说明见 [架构分层与依赖注入](architecture.md) 和 [项目指南](project-guide.md)
 
-## firefly（Proto 仓库）
-- 目录：`/Users/lhdht/product/lhdht/code/firefly`
-- 主要内容：`acme/**/v1/*.proto`（示例：`acme/demo/v1/demo.proto`）
+## Proto 来源
+
+[Buf 配置](../buf.gen.yaml) 从 `buf.build/firefly/demo:main` 生成客户端和 Demo 服务代码。网关清单只包含 `acme.demo.` 下的服务。
