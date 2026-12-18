@@ -12,14 +12,14 @@ import (
 type DemoRepo interface {
 	// CreateDemo 创建 Demo 记录。
 	CreateDemo(ctx context.Context, row *entity.Demo) error
-	// GetDemoList 按已验证用户的用户和应用边界分页查询 Demo 列表。
-	GetDemoList(ctx context.Context, um *service.UserContext, request *pb.GetDemoListRequest) *pb.GetDemoListResponse
+	// GetDemoList 按用户和应用分页查询，计数和列表允许降级。
+	GetDemoList(ctx context.Context, user *service.UserContext, request *pb.GetDemoListRequest) ([]*entity.Demo, int64)
 	// GetDemoInfo 按主键查询单个 Demo。
-	GetDemoInfo(ctx context.Context, id string) (*pb.Demo, error)
-	// UpdateDemo 按主键更新 Demo 的指定字段。
-	UpdateDemo(ctx context.Context, id string, row map[string]any) error
+	GetDemoInfo(ctx context.Context, id string) (*entity.Demo, error)
+	// UpdateDemo 锁定目标记录并更新有变化的字段。
+	UpdateDemo(ctx context.Context, request *pb.UpdateDemoRequest) error
 	// DeleteDemo 按主键删除 Demo。
 	DeleteDemo(ctx context.Context, id string) error
-	// GetDemoCount 按条件统计 Demo 数量。
+	// GetDemoCount 按可选状态统计展示数量。
 	GetDemoCount(ctx context.Context, status *uint32) int64
 }

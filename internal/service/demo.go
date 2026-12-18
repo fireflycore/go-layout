@@ -8,7 +8,7 @@ import (
 	"buf.build/go/protovalidate"
 )
 
-// DemoService 实现 Demo 相关的 gRPC Service。
+// DemoService 负责 Demo 的 gRPC 入口校验和响应组装。
 type DemoService struct {
 	pb.UnimplementedDemoServiceServer
 
@@ -65,7 +65,6 @@ func (srv *DemoService) UpdateDemo(ctx context.Context, request *pb.UpdateDemoRe
 		return nil, err
 	}
 
-	// 字段差异计算和最终更新判断都放在 UseCase 中完成。
 	if err := srv.uc.UpdateDemo(ctx, request); err != nil {
 		return nil, err
 	}

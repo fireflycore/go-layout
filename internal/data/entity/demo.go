@@ -25,7 +25,7 @@ type Demo struct {
 	TenantId string `json:"tenant_id" gorm:"type:uuid;index"`
 }
 
-// Table 返回示例实体表名。
-func (Demo) Table() string {
+// TableName 返回示例实体表名。
+func (Demo) TableName() string {
 	return "demo"
 }

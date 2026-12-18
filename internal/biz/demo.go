@@ -9,7 +9,7 @@ import (
 	"github.com/fireflycore/go-micro/service"
 )
 
-// DemoUseCase 承载 Demo 相关业务逻辑。
+// DemoUseCase 编排身份读取、数据转换和仓储调用。
 type DemoUseCase struct {
 	dto  convert.DemoConvert
 	repo repo.DemoRepo
@@ -40,51 +40,32 @@ func (uc *DemoUseCase) CreateDemo(ctx context.Context, request *pb.CreateDemoReq
 	return uc.repo.CreateDemo(ctx, row)
 }
 
-// GetDemoList 查询 Demo 列表。
+// GetDemoList 仅查询当前用户的数据，缺少用户身份时直接返回空分页。
 func (uc *DemoUseCase) GetDemoList(ctx context.Context, request *pb.GetDemoListRequest) *pb.GetDemoListResponse {
-	user, err := service.RequireUserFromContext(ctx)
-	if err != nil {
+	sc, ok := service.FromContext(ctx)
+	if !ok || sc.UserContext == nil {
 		return &pb.GetDemoListResponse{}
 	}
 
-	return uc.repo.GetDemoList(ctx, user, request)
+	rows, total := uc.repo.GetDemoList(ctx, sc.UserContext, request)
+	return &pb.GetDemoListResponse{
+		Total: total,
+		List:  uc.dto.ToList(rows),
+	}
 }
 
 // GetDemoInfo 查询单个 Demo 详情。
 func (uc *DemoUseCase) GetDemoInfo(ctx context.Context, id string) (*pb.Demo, error) {
-	return uc.repo.GetDemoInfo(ctx, id)
+	row, err := uc.repo.GetDemoInfo(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return uc.dto.ToRow(row), nil
 }
 
 // UpdateDemo 更新 Demo 数据。
 func (uc *DemoUseCase) UpdateDemo(ctx context.Context, request *pb.UpdateDemoRequest) error {
-	// 先读取当前快照，再按字段逐项比较，避免无变更时产生无意义写入。
-	row, err := uc.repo.GetDemoInfo(ctx, request.Id)
-	if err != nil {
-		return err
-	}
-
-	updates := make(map[string]interface{})
-	if request.Title != "" && request.Title != row.Title {
-		updates["title"] = request.Title
-	}
-	if request.Description != "" && request.Description != row.Description {
-		updates["description"] = request.Description
-	}
-	if request.Content != "" && request.Content != row.Content {
-		updates["content"] = request.Content
-	}
-	if request.Status != 0 && request.Status != row.Status {
-		updates["status"] = request.Status
-	}
-	if request.Sort != 0 && request.Sort != row.Sort {
-		updates["sort"] = request.Sort
-	}
-	// 没有实际差异时直接返回，保持更新链路幂等。
-	if len(updates) == 0 {
-		return nil
-	}
-
-	return uc.repo.UpdateDemo(ctx, request.Id, updates)
+	return uc.repo.UpdateDemo(ctx, request)
 }
 
 // DeleteDemo 删除 Demo 数据。
