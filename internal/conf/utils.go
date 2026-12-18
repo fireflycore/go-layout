@@ -11,9 +11,11 @@ import (
 	"github.com/fireflycore/go-utils/crypto"
 )
 
-// Utils 提供启动期配置文件读取相关辅助能力。
+// Utils 支持启动期本地配置读取和运行时远程配置解码。
 type Utils struct {
-	crypto   crypto.Crypto
+	// crypto 为加密配置提供解密能力。
+	crypto crypto.Crypto
+	// compress 按配置载荷编码还原压缩内容。
 	compress compress.Compress
 }
 
@@ -40,17 +42,9 @@ func (u *Utils) DecodePayload(content string, encrypted bool, secret []byte, tar
 	return config.UnmarshalPayload(content, encrypted, secret, target, u.Compressor(), u.Encryptor(), nil)
 }
 
-// GetConfigFilePath 返回 conf 目录下配置文件的绝对路径。
-func (u *Utils) GetConfigFilePath(filename string) string {
-	cur, err := os.Getwd()
-	if err != nil {
-		panic("failed to get working directory: " + err.Error())
-	}
-	return filepath.Join(cur, "conf", filename)
-}
-
-// LoadJSONConfig 读取并解析 JSON 配置文件。
-func (u *Utils) LoadJSONConfig(file string, target any) error {
+// LoadJSONConfig 从工作目录下的 conf 读取本地配置。
+func (u *Utils) LoadJSONConfig(name string, target any) error {
+	file := filepath.Join("conf", name)
 	// 先完整读取文件内容，保持启动阶段错误尽早暴露。
 	b, err := os.ReadFile(file)
 	if err != nil {
