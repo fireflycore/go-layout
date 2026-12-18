@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"fmt"
+	"go-layout/internal/biz/repo"
 	"go-layout/internal/conf"
 	"go-layout/internal/data/entity"
 
@@ -15,6 +16,7 @@ import (
 	redisx "github.com/fireflycore/go-redis"
 	"github.com/fireflycore/gormx"
 	"github.com/fireflycore/gormx/logger"
+	"github.com/fireflycore/gormx/tx"
 	"github.com/hashicorp/consul/api"
 	"github.com/nats-io/nats.go"
 	"github.com/redis/go-redis/v9"
@@ -24,18 +26,36 @@ import (
 
 // Data 保存仓储共享的连接。
 type Data struct {
-	db  *gorm.DB
+	root   *gorm.DB
+	events *tx.Manager
+
 	rdb *redis.Client
 	nc  *nats.Conn // 未配置消息总线时为空。
 }
 
-// NewData 注入数据库、缓存和可选的消息连接。
-func NewData(db *gorm.DB, rdb *redis.Client, nc *nats.Conn) *Data {
+// NewData 注入数据库、事务管理器、缓存和可选的消息连接。
+func NewData(db *gorm.DB, events *tx.Manager, rdb *redis.Client, nc *nats.Conn) *Data {
 	return &Data{
-		db:  db,
-		rdb: rdb,
-		nc:  nc,
+		root:   db,
+		events: events,
+		rdb:    rdb,
+		nc:     nc,
 	}
+}
+
+// DB 优先使用 ExecTx 传入的本地事务。事件上下文由 gormx 解析，其余请求使用默认连接。
+func (d *Data) DB(ctx context.Context) *gorm.DB {
+	if db, ok := ctx.Value(repo.TransactionContextKey{}).(*gorm.DB); ok {
+		return db.WithContext(ctx)
+	}
+	db, err := d.events.DB(ctx)
+	if err != nil {
+		// 跨库或过期事务只返回错误，禁止回退到根连接。
+		db = d.root.Session(&gorm.Session{Context: ctx, SkipDefaultTransaction: true})
+		db.Statement.ConnPool = nil
+		db.AddError(err)
+	}
+	return db
 }
 
 // NewPostgres 初始化当前服务使用的 PostgreSQL 连接，并保持自动迁移关闭。
@@ -54,6 +74,11 @@ func NewPostgres(bootstrap *conf.BootstrapConfig, cfg *gormx.PostgresConfig) (*g
 		return nil, nil, err
 	}
 	return postgres.DB, func() { _ = pool.Close() }, nil
+}
+
+// NewTxManager 创建事件处理和业务仓储共用的事务管理器。
+func NewTxManager(db *gorm.DB) (*tx.Manager, error) {
+	return tx.NewManager(db)
 }
 
 // readLogIdentity 仅把框架可信投影适配为 ORM 原有五项身份，不读取 token/metadata。

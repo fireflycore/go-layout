@@ -4,24 +4,37 @@ import (
 	"context"
 	"go-layout/internal/biz/repo"
 
+	"github.com/fireflycore/gormx/tx"
 	"gorm.io/gorm"
 )
 
-// transaction 负责为跨 Repo 写入流程提供统一事务执行入口。
 type transaction struct {
 	data *Data
 }
 
-// NewTransaction 创建事务执行器。
 func NewTransaction(data *Data) repo.Transaction {
 	return &transaction{data: data}
 }
 
-// ExecTx 在同一个数据库事务中执行回调，并把当前事务句柄透传给下游 Repo。
-func (r *transaction) ExecTx(ctx context.Context, fn func(ctx context.Context) error) error {
-	return r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 把当前事务句柄写入 context，供下游 Repo 统一复用。
-		txCtx := context.WithValue(ctx, repo.TransactionContextKey, tx)
-		return fn(txCtx)
+// ExecTx 复用调用方的本地或事件事务。
+func (r *transaction) ExecTx(ctx context.Context, fn func(context.Context) error) error {
+	if ctx.Value(repo.TransactionContextKey{}) != nil || r.data.events.IsActiveTx(ctx) {
+		return fn(ctx)
+	}
+
+	db := r.data.DB(ctx)
+	if db.Error != nil {
+		return db.Error
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		return fn(context.WithValue(ctx, repo.TransactionContextKey{}, tx))
 	})
+}
+
+// ExecRootTx 要求返回成功时事务已提交。
+func (r *transaction) ExecRootTx(ctx context.Context, fn func(context.Context) error) error {
+	if ctx.Value(repo.TransactionContextKey{}) != nil || r.data.events.IsActiveTx(ctx) {
+		return tx.ErrExternalTxActive
+	}
+	return r.ExecTx(ctx, fn)
 }

@@ -14,5 +14,8 @@ var ProviderSet = wire.NewSet(
 	NewConfigStore,
 	NewConfigClient,
 
+	NewTxManager,
+	NewTransaction,
+
 	NewDemoRepo,
 )

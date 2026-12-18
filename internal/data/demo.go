@@ -23,14 +23,14 @@ func NewDemoRepo(data *Data) repo.DemoRepo {
 
 // CreateDemo 创建 Demo 记录。
 func (uc *demoRepo) CreateDemo(ctx context.Context, row *entity.Demo) error {
-	return uc.data.db.WithContext(ctx).Create(row).Error
+	return uc.data.DB(ctx).Create(row).Error
 }
 
 // GetDemoList 按已验证用户的用户和应用边界分页查询 Demo 列表。
 func (uc *demoRepo) GetDemoList(ctx context.Context, um *service.UserContext, request *pb.GetDemoListRequest) *pb.GetDemoListResponse {
 	var raw pb.GetDemoListResponse
 
-	sql := uc.data.db.WithContext(ctx).Model(&entity.Demo{})
+	sql := uc.data.DB(ctx).Model(&entity.Demo{})
 	// Demo 列表按当前用户和应用过滤，避免跨应用或跨用户读取示例数据。
 	sql.Where("user_id = ?", um.UserId)
 	sql.Where("app_id = ?", um.AppId)
@@ -51,7 +51,7 @@ func (uc *demoRepo) GetDemoList(ctx context.Context, um *service.UserContext, re
 func (uc *demoRepo) GetDemoInfo(ctx context.Context, id string) (*pb.Demo, error) {
 	var row pb.Demo
 	// 详情查询显式按主键读取；错误语义直接向上返回。
-	if res := uc.data.db.WithContext(ctx).Model(&entity.Demo{}).Where("id = ?", id).Find(&row); res.Error != nil {
+	if res := uc.data.DB(ctx).Model(&entity.Demo{}).Where("id = ?", id).Find(&row); res.Error != nil {
 		return nil, res.Error
 	}
 	return &row, nil
@@ -59,12 +59,12 @@ func (uc *demoRepo) GetDemoInfo(ctx context.Context, id string) (*pb.Demo, error
 
 // UpdateDemo 按主键更新 Demo 的指定字段。
 func (uc *demoRepo) UpdateDemo(ctx context.Context, id string, row map[string]interface{}) error {
-	return uc.data.db.WithContext(ctx).Model(&entity.Demo{}).Where("id = ?", id).Updates(&row).Error
+	return uc.data.DB(ctx).Model(&entity.Demo{}).Where("id = ?", id).Updates(&row).Error
 }
 
 // DeleteDemo 按主键删除 Demo。
 func (uc *demoRepo) DeleteDemo(ctx context.Context, id string) error {
-	uc.data.db.WithContext(ctx).Where("id = ?", id).Delete(&entity.Demo{})
+	uc.data.DB(ctx).Where("id = ?", id).Delete(&entity.Demo{})
 	return nil
 }
 
@@ -72,7 +72,7 @@ func (uc *demoRepo) DeleteDemo(ctx context.Context, id string) error {
 func (uc *demoRepo) GetDemoCount(ctx context.Context, status *uint32) int64 {
 	var count int64
 
-	sql := uc.data.db.WithContext(ctx).Model(&entity.Demo{})
+	sql := uc.data.DB(ctx).Model(&entity.Demo{})
 	// status 为可选过滤条件，未传时返回全量计数。
 	if status != nil {
 		sql.Where("status = ?", *status)
