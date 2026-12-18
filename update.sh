@@ -22,4 +22,5 @@ go get \
     google.golang.org/grpc@v1.83.2 \
     google.golang.org/protobuf@v1.36.11 \
     gorm.io/datatypes@v1.2.7 \
+    gorm.io/driver/postgres@v1.6.0 \
     gorm.io/gorm@v1.31.1

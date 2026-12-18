@@ -11,5 +11,5 @@ var ProviderSet = wire.NewSet(
 
 	NewConsulConfig,
 	NewRedisConfig,
-	NewMysqlConfig,
+	NewPostgresConfig,
 )

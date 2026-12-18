@@ -2,6 +2,7 @@ package conf
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/fireflycore/go-micro/config"
@@ -29,7 +30,7 @@ func NewRedisConfig(bootstrapConfig *BootstrapConfig, utils *Utils, store config
 		},
 	)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load database/redis: %w", err)
 	}
 
 	return &dst, nil
