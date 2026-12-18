@@ -10,6 +10,7 @@ var ProviderSet = wire.NewSet(
 	NewLoggerConfig,
 
 	NewConsulConfig,
+	NewNATSConfig,
 	NewRedisConfig,
 	NewPostgresConfig,
 )
