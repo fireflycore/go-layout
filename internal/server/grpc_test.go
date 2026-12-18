@@ -147,7 +147,11 @@ func TestBusinessVerificationRequiredAndBoundToActualEntry(t *testing.T) {
 
 func TestTemplateHealthUnaryAndStreamRemainIndependent(t *testing.T) {
 	cfg, _ := contextConfig(t)
-	server := NewGrpcServer(logger.NewAccessLogger(zap.NewNop()), cfg, &service.DemoService{})
+	server, cleanup, err := NewGrpcServer(logger.NewAccessLogger(zap.NewNop()), cfg, &service.DemoService{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
 	done := make(chan error, 1)
 	go func() { done <- server.Serve() }()
 	t.Cleanup(func() {

@@ -14,10 +14,11 @@ func init() {
 }
 
 func main() {
-	app, err := wireApp()
+	app, cleanup, err := wireApp()
 	if err != nil {
 		panic(err)
 	}
+	defer cleanup()
 
 	// 创建应用根上下文，统一接收系统退出信号并驱动托管运行结束。
 	ctx, cancel := context.WithCancel(context.Background())

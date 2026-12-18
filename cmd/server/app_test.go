@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"go-layout/internal/conf"
-	"go-layout/internal/server"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -20,7 +19,7 @@ import (
 )
 
 // 使用 Agent 和 HTTP 客户端复现关闭阶段，确认 app 的退出策略与本地清理结果。
-func TestAppRunShutdownErrors(t *testing.T) {
+func TestAppShutdownErrors(t *testing.T) {
 	tests := []struct {
 		name          string
 		cancel        bool
@@ -85,10 +84,9 @@ func TestAppRunShutdownErrors(t *testing.T) {
 			core, logs := observer.New(zap.WarnLevel)
 			app := &App{
 				BootstrapConfig: &conf.BootstrapConfig{},
-				Server:          &server.AppServer{SidecarAgent: sidecarAgent},
 				Logger:          logger.NewServerLogger(zap.New(core)),
 			}
-			err = app.Run(ctx)
+			err = app.finishRun(ctx, sidecarAgent.Run(ctx))
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Run() error = %v, want error: %v", err, tt.wantErr)
 			}

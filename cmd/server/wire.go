@@ -16,7 +16,7 @@ import (
 )
 
 // wireApp 使用 Wire 把各层 ProviderSet 组装成应用根对象。
-func wireApp() (*App, error) {
+func wireApp() (*App, func(), error) {
 	panic(wire.Build(
 		dep.ProviderSet,
 		conf.ProviderSet,

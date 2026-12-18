@@ -22,20 +22,27 @@ type SidecarStatusProvider interface {
 
 // AppManagedServer 表示服务管理端口 HTTP 服务器。
 type AppManagedServer struct {
+	// lister 监听独立的 HTTP 管理端口。
 	lister net.Listener
-	srv    *http.Server
+	// srv 提供健康、就绪和运行信息，不注册业务 RPC。
+	srv *http.Server
 }
 
-// NewAppManagedServer 创建管理端口，并把 sidecar 生命周期状态暴露到 ready/info 端点。
-func NewAppManagedServer(bootstrapConfig *conf.BootstrapConfig, provider *telemetry.Providers, sidecarStatusProvider SidecarStatusProvider, serviceAuthorityStatusProvider authz.ServiceAuthorityStatusProvider) *AppManagedServer {
-	l, e := net.Listen("tcp", net.JoinHostPort("0.0.0.0", strconv.FormatUint(uint64(bootstrapConfig.ManagedPort), 10)))
-	if e != nil {
-		panic(e)
+// NewAppManagedServer 创建管理端口，按请求读取 sidecar 和服务凭证状态。
+func NewAppManagedServer(
+	bootstrapConfig *conf.BootstrapConfig,
+	provider *telemetry.Providers,
+	sidecarStatusProvider SidecarStatusProvider,
+	serviceAuthorityStatusProvider authz.ServiceAuthorityStatusProvider,
+) (*AppManagedServer, func(), error) {
+	l, err := net.Listen("tcp", net.JoinHostPort("0.0.0.0", strconv.FormatUint(uint64(bootstrapConfig.ManagedPort), 10)))
+	if err != nil {
+		return nil, nil, err
 	}
 
 	mux := http.NewServeMux()
 
-	if provider != nil && provider.MetricsHandler != nil {
+	if provider.MetricsHandler != nil {
 		mux.Handle("/metrics", provider.MetricsHandler)
 	}
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -43,14 +50,12 @@ func NewAppManagedServer(bootstrapConfig *conf.BootstrapConfig, provider *teleme
 		_, _ = w.Write([]byte("OK"))
 	})
 	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
-		// ready 端点除了返回服务就绪，还附带当前 sidecar 接管状态摘要。
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":  "ready",
 			"sidecar": buildSidecarStatus(bootstrapConfig, sidecarStatusProvider),
 		})
 	})
 	mux.HandleFunc("/info", func(w http.ResponseWriter, r *http.Request) {
-		// info 端点汇总服务元信息、telemetry 配置和 sidecar 运行快照。
 		writeJSON(w, http.StatusOK, map[string]any{
 			"service_name":        bootstrapConfig.Service.Name,
 			"service_namespace":   bootstrapConfig.Service.Namespace,
@@ -69,7 +74,7 @@ func NewAppManagedServer(bootstrapConfig *conf.BootstrapConfig, provider *teleme
 				"logs":     bootstrapConfig.Telemetry.Logs,
 			},
 			"sidecar":           buildSidecarStatus(bootstrapConfig, sidecarStatusProvider),
-			"service_authority": buildServiceAuthorityStatus(serviceAuthorityStatusProvider),
+			"service_authority": serviceAuthorityStatusProvider.ServiceAuthorityStatus(),
 		})
 	})
 
@@ -78,14 +83,11 @@ func NewAppManagedServer(bootstrapConfig *conf.BootstrapConfig, provider *teleme
 		srv: &http.Server{
 			Handler: mux,
 		},
-	}
+	}, func() { _ = l.Close() }, nil
 }
 
 // Addr 返回管理端口实际监听地址。
 func (ist *AppManagedServer) Addr() string {
-	if ist == nil || ist.lister == nil {
-		return ""
-	}
 	return ist.lister.Addr().String()
 }
 
@@ -106,9 +108,10 @@ func (ist *AppManagedServer) Stop() {
 	defer cancel()
 
 	if err := ist.srv.Shutdown(ctx); err != nil {
-		// 优雅关闭失败时直接关闭 listener，避免端口悬挂。
-		_ = ist.lister.Close()
+		_ = ist.srv.Close()
 	}
+	// 启动失败时 Serve 可能尚未接管监听器。
+	_ = ist.lister.Close()
 }
 
 // writeJSON 统一输出 JSON 响应。
@@ -118,21 +121,9 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-// buildServiceAuthorityStatus 输出当前服务 service token 管理器的安全状态。
-func buildServiceAuthorityStatus(provider authz.ServiceAuthorityStatusProvider) authz.ServiceAuthorityStatus {
-	if provider == nil {
-		return authz.ServiceAuthorityStatus{}
-	}
-	return provider.ServiceAuthorityStatus()
-}
-
 // buildSidecarStatus 把生命周期状态快照转换成管理接口使用的稳定 JSON 结构。
 func buildSidecarStatus(bootstrapConfig *conf.BootstrapConfig, provider SidecarStatusProvider) map[string]any {
-	status := agent.Status{}
-	if provider != nil {
-		// 若已接入 sidecar 生命周期，则直接复用其最新状态快照。
-		status = provider.Status()
-	}
+	status := provider.Status()
 	return map[string]any{
 		// 输出当前 sidecar-agent 基础配置，便于现场排障。
 		"base_url":     bootstrapConfig.SidecarAgent.BaseURL,

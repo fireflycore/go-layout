@@ -32,18 +32,17 @@ func NewGrpcServer(
 	bootstrapConfig *conf.BootstrapConfig,
 
 	demoService *service.DemoService,
-) *GrpcServer {
+) (*GrpcServer, func(), error) {
 	// 启动先验证配置；漏配或公钥加载失败时不打开监听端口。
 	contextOptions, err := serviceContextOptions(bootstrapConfig)
 	if err != nil {
-		panic(err)
+		return nil, nil, err
 	}
 
 	// gRPC 监听地址固定绑定所有网卡，具体暴露端口由 bootstrap 控制。
 	listen, err := net.Listen("tcp", net.JoinHostPort("0.0.0.0", strconv.FormatUint(uint64(bootstrapConfig.ServerPort), 10)))
-
 	if err != nil {
-		panic(err)
+		return nil, nil, err
 	}
 
 	// 中间件顺序保持固定：先 recovery，再建立 ServiceContext，最后做校验错误映射和访问日志。
@@ -55,7 +54,7 @@ func NewGrpcServer(
 			gm.NewServiceContextUnaryInterceptor(contextOptions),
 
 			gm.NewAccessLogger(log),
-			gm.ErrorToStatus(),
+			gm.ErrorToStatus(gm.WithDefaultErrorMessage("服务暂时不可用，请稍后重试")),
 		)),
 		grpc.ChainStreamInterceptor(
 			recovery.StreamServerInterceptor(),
@@ -74,7 +73,7 @@ func NewGrpcServer(
 	return &GrpcServer{
 		lister: listen,
 		srv:    srv,
-	}
+	}, func() { _ = listen.Close() }, nil
 }
 
 // serviceContextOptions 绑定本地服务身份，实际 GRPC/FullMethod 始终由框架捕获。
@@ -115,9 +114,6 @@ func (ist *GrpcServer) Serve() error {
 
 // Addr 返回 gRPC 实际监听地址。
 func (ist *GrpcServer) Addr() string {
-	if ist == nil || ist.lister == nil {
-		return ""
-	}
 	return ist.lister.Addr().String()
 }
 
@@ -133,4 +129,6 @@ func (ist *GrpcServer) Stop() {
 	case <-time.After(5 * time.Second):
 		ist.srv.Stop()
 	}
+	// 启动失败时 Serve 可能尚未接管监听器。
+	_ = ist.lister.Close()
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/fireflycore/go-consul/agent"
 	"github.com/fireflycore/go-micro/authz"
+	"github.com/fireflycore/go-micro/telemetry"
 )
 
 type testAuthorityStatus struct{ loaded bool }
@@ -21,8 +22,11 @@ func (p *testAuthorityStatus) ServiceAuthorityStatus() authz.ServiceAuthoritySta
 func TestInfoReportsCurrentAuthorityStatus(t *testing.T) {
 	provider := &testAuthorityStatus{}
 	cfg := &conf.BootstrapConfig{SidecarAgent: &agent.SidecarAgentConfig{}}
-	srv := NewAppManagedServer(cfg, nil, nil, provider)
-	t.Cleanup(func() { _ = srv.lister.Close() })
+	srv, cleanup, err := NewAppManagedServer(cfg, &telemetry.Providers{}, &agent.Agent{}, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
 	for _, loaded := range []bool{false, true} {
 		provider.loaded = loaded
 		w := httptest.NewRecorder()

@@ -56,7 +56,7 @@ func NewServiceAuthorityProvider(bootstrapConfig *conf.BootstrapConfig, fetch au
 		return nil, err
 	}
 
-	// 返回 manager 后由 AppServer 在 sidecar 生命周期中调用 Start(ctx)，不阻塞服务启动。
+	// AppServer 在 sidecar 启动前开始后台刷新，不等待首次取回凭证。
 	return provider, nil
 }
 

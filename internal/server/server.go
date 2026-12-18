@@ -3,111 +3,87 @@ package server
 import (
 	"context"
 	"errors"
-	"go-layout/internal/conf"
 
 	"github.com/fireflycore/go-consul/agent"
 	"github.com/fireflycore/go-micro/authz"
 	"github.com/fireflycore/go-micro/invocation"
 	"github.com/fireflycore/go-micro/logger"
-	"github.com/fireflycore/go-micro/telemetry"
 	"go.uber.org/zap"
 )
 
 // AppServer 汇总服务运行期需要持有的主对象。
 type AppServer struct {
+	// ServiceAuthority 持有当前服务的 service token 缓存与后台刷新逻辑，启动时只启动协程。
+	ServiceAuthority authz.ServiceAuthorityManager
+	// ConnectionManager 管理当前服务所有出站 gRPC 连接，关闭服务时统一释放。
 	ConnectionManager *invocation.ConnectionManager
-	ServiceAuthority  authz.ServiceAuthorityManager
-	ManagedServer     *AppManagedServer
-	SidecarAgent      *agent.Agent
-	GrpcServer        *GrpcServer
+	// ManagedServer 暴露健康检查与管理接口，交给 sidecar-agent 生命周期统一托管。
+	ManagedServer *AppManagedServer
+	// SidecarAgent 负责服务注册、能力上报与进程生命周期编排。
+	SidecarAgent *agent.Agent
+	// GrpcServer 承载业务 gRPC API。
+	GrpcServer *GrpcServer
+
+	log *logger.ServerLogger
 }
 
-// NewAppServer 将 gRPC、管理端口关闭逻辑写入 sidecar Agent（ConfigureRun），并返回同一 Agent 作为统一运行入口。
+// NewAppServer 统一装配 gRPC、管理端口和服务凭证的生命周期。
 func NewAppServer(
-	bootstrapConfig *conf.BootstrapConfig,
-
 	log *logger.ServerLogger,
-	providers *telemetry.Providers,
 
+	managedServer *AppManagedServer,
 	grpcServer *GrpcServer,
 	sidecarAgent *agent.Agent,
-	managedServer *AppManagedServer,
 
 	connectionManager *invocation.ConnectionManager,
 	serviceAuthority authz.ServiceAuthorityManager,
-) (*AppServer, error) {
-	if sidecarAgent == nil {
-		return nil, errors.New("sidecar agent is required")
-	}
-
-	// 统一把 gRPC 与管理端口的启动、关闭动作挂到 sidecar 生命周期上。
-	sidecarAgent.ConfigureRun(agent.SidecarAgentConfig{
-		Serve: func(ctx context.Context) error {
-			// ServiceToken 管理器只启动后台刷新协程，不等待 auth 服务返回 token。
-			if err := serviceAuthority.Start(ctx); err != nil {
-				return err
-			}
-			errCh := make(chan error, 2)
-			// 管理端口与 gRPC 端口并行启动，任何一个异常退出都视为服务异常。
-			go func() {
-				errCh <- managedServer.Serve()
-			}()
-			go func() {
-				errCh <- grpcServer.Serve()
-			}()
-			select {
-			case err := <-errCh:
-				// 这里保留服务名与实例号，便于定位是哪一个实例先退出。
-				if err != nil {
-					log.Error("service server exited with error",
-						zap.String("service_name", bootstrapConfig.Service.Name),
-						zap.String("service_instance_id", bootstrapConfig.App.InstanceId),
-						zap.Error(err),
-					)
-				}
-				return err
-			case <-ctx.Done():
-				return nil
-			}
-		},
-		Shutdown: func(ctx context.Context) error {
-			// 先停止对外监听，再回收出站连接和可观测性 provider。
-			log.Info("stopping service servers",
-				zap.String("service_name", bootstrapConfig.Service.Name),
-				zap.String("service_instance_id", bootstrapConfig.App.InstanceId),
-			)
-			managedServer.Stop()
-			grpcServer.Stop()
-			// 服务监听停止后再关闭刷新协程，避免正在收尾的请求失去 provider。
-			serviceAuthority.Stop()
-
-			if err := connectionManager.Close(); err != nil {
-				log.Warn("failed to close invocation connection manager",
-					zap.String("service_name", bootstrapConfig.Service.Name),
-					zap.String("service_instance_id", bootstrapConfig.App.InstanceId),
-					zap.Error(err),
-				)
-			}
-			if err := providers.Shutdown(); err != nil {
-				log.Warn("failed to shutdown telemetry providers",
-					zap.String("service_name", bootstrapConfig.Service.Name),
-					zap.String("service_instance_id", bootstrapConfig.App.InstanceId),
-					zap.Error(err),
-				)
-			}
-			log.Info("service servers stopped",
-				zap.String("service_name", bootstrapConfig.Service.Name),
-				zap.String("service_instance_id", bootstrapConfig.App.InstanceId),
-			)
-			return nil
-		},
-	})
-
-	return &AppServer{
-		ConnectionManager: connectionManager,
+) *AppServer {
+	s := &AppServer{
 		ServiceAuthority:  serviceAuthority,
+		ConnectionManager: connectionManager,
 		ManagedServer:     managedServer,
 		SidecarAgent:      sidecarAgent,
 		GrpcServer:        grpcServer,
-	}, nil
+		log:               log,
+	}
+	sidecarAgent.ConfigureRun(agent.SidecarAgentConfig{Serve: s.serve, Shutdown: s.shutdown})
+	return s
+}
+
+// Run 先启动服务凭证刷新，再交给 SidecarAgent 注册和托管服务。
+func (s *AppServer) Run(ctx context.Context) error {
+	// 摘流期间的在途请求仍需要凭证，刷新任务由 shutdown 统一停止。
+	background := context.WithoutCancel(ctx)
+	if err := s.ServiceAuthority.Start(background); err != nil {
+		return errors.Join(err, s.shutdown(background))
+	}
+	return s.SidecarAgent.Run(ctx)
+}
+
+func (s *AppServer) serve(ctx context.Context) error {
+	errCh := make(chan error, 2)
+	go func() { errCh <- s.ManagedServer.Serve() }()
+	go func() { errCh <- s.GrpcServer.Serve() }()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			s.log.Error("service server exited with error", zap.Error(err))
+		}
+		return err
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+// shutdown 在正常停机和凭证启动失败时回收监听器与后台资源。
+func (s *AppServer) shutdown(context.Context) error {
+	s.log.Info("stopping service servers")
+	s.ManagedServer.Stop()
+	s.GrpcServer.Stop()
+	s.ServiceAuthority.Stop()
+	if err := s.ConnectionManager.Close(); err != nil {
+		s.log.Warn("failed to close invocation connection manager", zap.Error(err))
+	}
+	s.log.Info("service servers stopped")
+	return nil
 }
