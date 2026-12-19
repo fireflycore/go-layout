@@ -62,6 +62,11 @@ func NewTxManager(db *gorm.DB) (*tx.Manager, error) {
 	return tx.NewManager(db)
 }
 
+// NewTransaction 将仓储共用的事务管理器提供给业务用例。
+func NewTransaction(manager *tx.Manager) tx.Transaction {
+	return manager
+}
+
 // readLogIdentity 仅把框架可信投影适配为 ORM 原有五项身份，不读取 token/metadata。
 func readLogIdentity(ctx context.Context) logger.LogIdentity {
 	i := service.TrustedLogIdentity(ctx)
