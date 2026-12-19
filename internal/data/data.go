@@ -63,6 +63,7 @@ func NewPostgres(bootstrap *conf.BootstrapConfig, cfg *gormx.PostgresConfig) (*g
 	cfg.WithTables([]any{&entity.Demo{}})
 	cfg.WithAutoMigrate(false)
 	cfg.WithLoggerConsole(bootstrap.Logger.Console)
+	cfg.WithSQLSpan(bootstrap.Telemetry.Traces)
 	cfg.WithLogIdentityReader(readLogIdentity)
 
 	postgres, err := gormx.NewPostgres(cfg)
@@ -73,7 +74,19 @@ func NewPostgres(bootstrap *conf.BootstrapConfig, cfg *gormx.PostgresConfig) (*g
 	if err != nil {
 		return nil, nil, err
 	}
-	return postgres.DB, func() { _ = pool.Close() }, nil
+	if !bootstrap.Telemetry.Metrics {
+		return postgres.DB, func() { _ = pool.Close() }, nil
+	}
+
+	metrics, err := gormx.RegisterPoolMetrics(pool, "primary")
+	if err != nil {
+		_ = pool.Close()
+		return nil, nil, fmt.Errorf("register postgres pool metrics: %w", err)
+	}
+	return postgres.DB, func() {
+		_ = metrics.Unregister()
+		_ = pool.Close()
+	}, nil
 }
 
 // NewTxManager 创建事件处理和业务仓储共用的事务管理器。

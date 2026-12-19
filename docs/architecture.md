@@ -131,6 +131,10 @@ func wireApp() (*App, func(), error) {
 
 Wire 把 `*gormx.PostgresConfig` 注入 [NewPostgres](../internal/data/data.go)。该函数注册业务实体及日志身份读取器，创建连接池。各仓储使用 `Data.DB(ctx)` 选择当前事务或默认连接。
 
+开启 `telemetry.traces` 和数据库 SQL 日志后，通过日志级别和来源过滤的 SQL 会在正在记录的父 Span 下生成子 Span。后台轮询不会自行创建根 Trace。开启 `telemetry.metrics` 后，数据层为 `primary` 连接池注册 9 项指标，Wire 在关闭池之前注销采集回调。
+
+模板默认只接入可选的 NATS 连接。启用事件存储时，在创建数据库连接前合并 `eventEntity.Models()` 和业务表，并调用 `cfg.WithLoggerIgnoreFiles(eventEntity.LoggerIgnoreFiles())`。其中 `eventEntity` 指 `github.com/fireflycore/go-event-driven/entity`。业务轮询文件可追加到列表后一起注册。普通成功轮询会跳过日志和 SQL 子 Span，慢 SQL 和错误仍按日志级别记录。原来的 `logger_ignore_files` 配置请迁到数据层。
+
 Demo 通过 `TableName()` 固定使用 `demo` 表。旧库若使用默认复数表名 `demos` 或带前缀的表名，切换前需核对表名和存量数据。普通启动保持 `WithAutoMigrate(false)`。首次建表或变更表结构时，在受控初始化流程中使用 `internal/data/entity` 下的实体和 gormx 自动迁移。Demo 嵌入的 `gormx.TableUUID` 使用 `uuidv7()` 作为数据库默认值，插入时由 PostgreSQL 返回主键。
 
 ## 运行托管实现
