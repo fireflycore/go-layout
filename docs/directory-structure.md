@@ -45,7 +45,6 @@
   - `demo.go`: 示例领域对象。
 - `repo/`: **[开发区]** 定义数据访问接口 (Repository Interfaces)。**注意：这里只定义接口，实现在 `data` 层。**
   - `demo.go` 定义 `DemoRepo`。
-  - `transaction.go` 定义跨仓储事务接口和事务上下文键。
 - `core.go`: **[配置]** Wire ProviderSet，注册本层的所有 UseCase。
 - `demo.go`: **[开发区]** `DemoUseCase` 实现，编排业务逻辑。
 
@@ -54,8 +53,7 @@
 
 - `entity/`: **[开发区]** 定义持久化对象 (PO)，即数据库表结构映射 (GORM Model)。
   - `demo.go`: `Demo` 表结构定义。
-- `core.go` 注册仓储、普通事务执行器和事件事务管理器。
-- `transaction.go` 提供跨仓储事务 `ExecTx` 和独立事务 `ExecRootTx`。
+- `core.go` 注册仓储，将共享的 `*tx.Manager` 绑定到跨仓储用例使用的 `tx.Transaction`。
 - `data.go`: **[基础设施]** PostgreSQL、Redis、可选 NATS 和 Consul Store 的初始化与连接管理。
 - `rs_config.go` 优先通过 `config.Client` 读取当前环境的配置原文，未注入客户端时使用 `config.Store`。
 - `demo.go`: **[开发区]** `DemoRepo` 的具体实现 (DAO)。

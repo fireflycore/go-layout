@@ -62,11 +62,11 @@ func TestUpdateDemoTransaction(t *testing.T) {
 
 func TestDemoJoinsOuterTransaction(t *testing.T) {
 	db := &demoDB{}
-	_, d := db.setup(t)
+	manager, d := db.setup(t)
 	demos := data.NewDemoRepo(d)
 	uc := biz.NewDemoUseCase(dto.NewDemoDTO(), demos)
 	failure := errors.New("outer operation failed")
-	err := data.NewTransaction(d).ExecTx(t.Context(), func(ctx context.Context) error {
+	err := manager.InTx(t.Context(), func(ctx context.Context) error {
 		row := &entity.Demo{
 			Title:    "old",
 			UserId:   "019adead-2026-7f00-8000-000000000002",
@@ -87,7 +87,7 @@ func TestDemoJoinsOuterTransaction(t *testing.T) {
 		}
 		return failure
 	})
-	want := []string{"begin", "INSERT ", "SAVEPOINT ", "FOR UPDATE", "UPDATE ", "rollback"}
+	want := []string{"begin", "INSERT ", "FOR UPDATE", "UPDATE ", "rollback"}
 	if !errors.Is(err, failure) || !slices.EqualFunc(db.calls, want, strings.Contains) {
 		t.Fatalf("err=%v calls=%v", err, db.calls)
 	}
@@ -102,7 +102,7 @@ func TestDemoRejectsInvalidTransaction(t *testing.T) {
 		if err := demos.UpdateDemo(ctx, &pb.UpdateDemoRequest{Id: demoId}); !errors.Is(err, tx.ErrDBMismatch) {
 			t.Fatalf("foreign update: %v", err)
 		}
-		if err := data.NewTransaction(d).ExecTx(ctx, func(context.Context) error {
+		if err := manager.InTx(ctx, func(context.Context) error {
 			t.Fatal("foreign callback ran")
 			return nil
 		}); !errors.Is(err, tx.ErrDBMismatch) {
@@ -206,24 +206,53 @@ func TestDemoNotFound(t *testing.T) {
 func TestDemoTransactionBoundaries(t *testing.T) {
 	db := &demoDB{}
 	manager, d := db.setup(t)
-	local := data.NewTransaction(d)
 	demos := data.NewDemoRepo(d)
-	for _, outer := range []func(context.Context, func(context.Context) error) error{local.ExecRootTx, manager.InTx} {
+	for _, outer := range []func(context.Context, func(context.Context) error) error{manager.InRootTx, manager.InTx} {
 		db.calls = nil
 		err := outer(t.Context(), func(ctx context.Context) error {
-			err := local.ExecRootTx(ctx, func(context.Context) error {
+			err := manager.InRootTx(ctx, func(context.Context) error {
 				t.Fatal("root operation ran inside an existing transaction")
 				return nil
 			})
 			if !errors.Is(err, tx.ErrExternalTxActive) {
 				t.Fatalf("nested root transaction: %v", err)
 			}
-			return local.ExecTx(ctx, func(inner context.Context) error {
+			return manager.InTx(ctx, func(inner context.Context) error {
 				return demos.DeleteDemo(inner, demoId)
 			})
 		})
 		if err != nil || !slices.EqualFunc(db.calls, []string{"begin", "UPDATE ", "commit"}, strings.Contains) {
 			t.Fatalf("err=%v calls=%v", err, db.calls)
 		}
+	}
+}
+
+func TestInTxRollbackOnly(t *testing.T) {
+	db := &demoDB{}
+	manager, deps := db.setup(t)
+	cause := errors.New("nested write rejected")
+	err := manager.InTx(t.Context(), func(ctx context.Context) error {
+		if _, err := manager.TxDB(ctx); err != nil {
+			return err
+		}
+		if err := manager.RegisterAfterCommit(ctx, func(context.Context) {
+			t.Error("callback ran after rollback")
+		}); err != nil {
+			return err
+		}
+		err := manager.InTx(ctx, func(inner context.Context) error {
+			if err := data.NewDemoRepo(deps).DeleteDemo(inner, demoId); err != nil {
+				return err
+			}
+			return cause
+		})
+		if err != cause {
+			t.Fatalf("inner error = %v", err)
+		}
+		return nil
+	})
+	if !errors.Is(err, tx.ErrRollbackOnly) || !errors.Is(err, cause) ||
+		!slices.EqualFunc(db.calls, []string{"begin", "UPDATE ", "rollback"}, strings.Contains) {
+		t.Fatalf("err=%v calls=%v", err, db.calls)
 	}
 }

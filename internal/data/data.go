@@ -3,7 +3,6 @@ package data
 import (
 	"context"
 	"fmt"
-	"go-layout/internal/biz/repo"
 	"go-layout/internal/conf"
 	"go-layout/internal/data/entity"
 
@@ -26,36 +25,25 @@ import (
 
 // Data 保存仓储共享的连接。
 type Data struct {
-	root   *gorm.DB
-	events *tx.Manager
-
+	db  *gorm.DB
+	tx  *tx.Manager
 	rdb *redis.Client
 	nc  *nats.Conn // 未配置消息总线时为空。
 }
 
 // NewData 注入数据库、事务管理器、缓存和可选的消息连接。
-func NewData(db *gorm.DB, events *tx.Manager, rdb *redis.Client, nc *nats.Conn) *Data {
+func NewData(db *gorm.DB, tx *tx.Manager, rdb *redis.Client, nc *nats.Conn) *Data {
 	return &Data{
-		root:   db,
-		events: events,
-		rdb:    rdb,
-		nc:     nc,
+		db:  db,
+		tx:  tx,
+		rdb: rdb,
+		nc:  nc,
 	}
 }
 
-// DB 优先使用 ExecTx 传入的本地事务。事件上下文由 gormx 解析，其余请求使用默认连接。
+// DB 复用当前事务，无事务时使用默认连接。
 func (d *Data) DB(ctx context.Context) *gorm.DB {
-	if db, ok := ctx.Value(repo.TransactionContextKey{}).(*gorm.DB); ok {
-		return db.WithContext(ctx)
-	}
-	db, err := d.events.DB(ctx)
-	if err != nil {
-		// 跨库或过期事务只返回错误，禁止回退到根连接。
-		db = d.root.Session(&gorm.Session{Context: ctx, SkipDefaultTransaction: true})
-		db.Statement.ConnPool = nil
-		db.AddError(err)
-	}
-	return db
+	return d.tx.WithContext(ctx)
 }
 
 // NewPostgres 初始化当前服务使用的 PostgreSQL 连接，并保持自动迁移关闭。
@@ -66,27 +54,7 @@ func NewPostgres(bootstrap *conf.BootstrapConfig, cfg *gormx.PostgresConfig) (*g
 	cfg.WithSQLSpan(bootstrap.Telemetry.Traces)
 	cfg.WithLogIdentityReader(readLogIdentity)
 
-	postgres, err := gormx.NewPostgres(cfg)
-	if err != nil {
-		return nil, nil, err
-	}
-	pool, err := postgres.DB.DB()
-	if err != nil {
-		return nil, nil, err
-	}
-	if !bootstrap.Telemetry.Metrics {
-		return postgres.DB, func() { _ = pool.Close() }, nil
-	}
-
-	metrics, err := gormx.RegisterPoolMetrics(pool, "primary")
-	if err != nil {
-		_ = pool.Close()
-		return nil, nil, fmt.Errorf("register postgres pool metrics: %w", err)
-	}
-	return postgres.DB, func() {
-		_ = metrics.Unregister()
-		_ = pool.Close()
-	}, nil
+	return gormx.NewPostgresWithCleanup(cfg, "primary", bootstrap.Telemetry.Metrics)
 }
 
 // NewTxManager 创建事件处理和业务仓储共用的事务管理器。

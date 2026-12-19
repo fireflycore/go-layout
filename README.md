@@ -74,10 +74,10 @@
 
 ## Context 迁移边界
 
-当前使用 Go `1.27.3`，依赖 `go-micro v1.7.6`、`go-consul v0.4.8`、`go-redis v0.1.6`、`go-utils v0.3.10`、`gormx v1.1.2` 和 `go-event-driven v0.1.4`。签名协议沿用 `v1.7.3`，与更早的旧协议不兼容，须协调签发端及全部在线验签端一起切换或回退，不支持双读和缺字段回退。
+当前 `go.mod` 使用 Go `1.27.3`，依赖 `go-micro v1.7.6`、`go-consul v0.4.8`、`go-redis v0.1.6`、`go-utils v0.3.10`、`gormx v1.1.3` 和 `go-event-driven v0.1.5`。签名协议沿用 `v1.7.3`，与更早的旧协议不兼容，须协调签发端及全部在线验签端一起切换或回退，不支持双读和缺字段回退。
 
 Demo 创建要求可信用户身份。缺少用户时，列表直接返回空分页，创建返回未认证错误。列表按用户和应用过滤，详情、更新、删除按主键定位，统计仅按可选状态过滤。实际服务需要按业务补充所有权和租户范围校验。
 
-仓储统一调用 `Data.DB(ctx)`。单次写入直接使用 GORM，单仓储多步操作使用 `db.Transaction`，跨仓储操作由业务入口调用 `repo.Transaction.ExecTx`。事件与分布式事务按需使用 `gormx/tx`。详见[数据流与事务](docs/data-flow.md)。
+普通业务和事件接入共用 `gormx/tx.Manager`。单次读写调用 `Data.DB(ctx)`，单仓储多步操作使用 `r.data.tx.Transaction(ctx, fn)`，跨仓储用例通过 Wire 注入 `tx.Transaction`，调用 `uc.tx.InTx`。详见[数据流与事务](docs/data-flow.md)。
 
 本地测试使用内存 Store 和模拟 SQL 连接验证 PostgreSQL 配置读取、UUID 回填、事务和行锁，还覆盖签名绑定、伪造输入、访问日志脱敏、真实 TCP 健康 Check/List/Watch、停机错误处理和管理端凭证状态更新。构建与本地测试不包含 Consul、数据库、外部授权提供方或 Envoy 环境联调，也未在本模板复验 bootstrap、取消/超时及并发出站，不代表模板生成后的业务链已经端到端验收。

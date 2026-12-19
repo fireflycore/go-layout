@@ -2,7 +2,6 @@ package data
 
 import (
 	"context"
-	"errors"
 	pb "go-layout/dep/protobuf/gen/acme/demo/v1"
 	"go-layout/internal/biz/repo"
 	"go-layout/internal/data/entity"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/fireflycore/go-micro/service"
 	"github.com/fireflycore/go-utils/structx"
+	"github.com/fireflycore/gormx"
 	"github.com/fireflycore/gormx/scope"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -49,29 +49,19 @@ func (r *demoRepo) GetDemoList(ctx context.Context, user *service.UserContext, r
 func (r *demoRepo) GetDemoInfo(ctx context.Context, id string) (*entity.Demo, error) {
 	var row entity.Demo
 	err := r.data.DB(ctx).Where("id = ?", id).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ierror.DemoNotFound.Wrap(err)
-	}
 	if err != nil {
-		return nil, err
+		return nil, gormx.MapRecordNotFound(err, ierror.DemoNotFound.Wrap)
 	}
 	return &row, nil
 }
 
 // UpdateDemo 锁定当前记录，确保比较和更新基于同一份数据。
 func (r *demoRepo) UpdateDemo(ctx context.Context, request *pb.UpdateDemoRequest) error {
-	db := r.data.DB(ctx)
-	if db.Error != nil {
-		return db.Error
-	}
-	return db.Transaction(func(tx *gorm.DB) error {
+	return r.data.tx.Transaction(ctx, func(tx *gorm.DB) error {
 		var current entity.Demo
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", request.Id).Take(&current).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ierror.DemoNotFound.Wrap(err)
-		}
 		if err != nil {
-			return err
+			return gormx.MapRecordNotFound(err, ierror.DemoNotFound.Wrap)
 		}
 
 		// Demo 的更新协议把空字符串和数值零视为未传入。

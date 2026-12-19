@@ -49,13 +49,13 @@ func wireApp() (*App, func(), error) {
         NewConfigRepo,
 
         NewTxManager,
-        NewTransaction,
+        wire.Bind(new(tx.Transaction), new(*tx.Manager)),
 
         NewDemoRepo,
     )
     ```
 
-    [NewTxManager](../internal/data/data.go) 为事件和分布式事务提供 `*tx.Manager`。普通业务跨仓储时使用 [NewTransaction](../internal/data/transaction.go) 提供的 `repo.Transaction`。Wire 根据构造函数参数按需装配依赖。具体用法见[本地事务](data-flow.md#本地事务)。
+    [NewTxManager](../internal/data/data.go) 为同库读写和可选的事件运行时提供共享的 `*tx.Manager`。跨仓储用例直接注入 `tx.Transaction`。Wire 根据构造函数参数按需装配依赖。具体用法见[本地事务](data-flow.md#本地事务)。
 
 *   **`internal/biz/core.go`**:
     ```go
@@ -129,7 +129,7 @@ func wireApp() (*App, func(), error) {
 
 ### 3. PostgreSQL 连接与表结构
 
-Wire 把 `*gormx.PostgresConfig` 注入 [NewPostgres](../internal/data/data.go)。该函数注册业务实体及日志身份读取器，创建连接池。各仓储使用 `Data.DB(ctx)` 选择当前事务或默认连接。
+Wire 把 `*gormx.PostgresConfig` 注入 [NewPostgres](../internal/data/data.go)。该函数注册业务实体及日志身份读取器，按遥测配置启用 SQL 子 Span，通过 `gormx.NewPostgresWithCleanup` 管理连接池和指标。各仓储使用 `Data.DB(ctx)` 选择当前事务或默认连接。
 
 开启 `telemetry.traces` 和数据库 SQL 日志后，通过日志级别和来源过滤的 SQL 会在正在记录的父 Span 下生成子 Span。后台轮询不会自行创建根 Trace。开启 `telemetry.metrics` 后，数据层为 `primary` 连接池注册 9 项指标，Wire 在关闭池之前注销采集回调。
 
