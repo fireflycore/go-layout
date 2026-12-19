@@ -39,23 +39,23 @@ func wireApp() (*App, func(), error) {
     ```go
     var ProviderSet = wire.NewSet(
         NewData,
-        NewPostgres,
-        NewRedis,
         NewNATS,
-
         NewConsul,
+        NewRedis,
+        NewPostgres,
+
+        NewConfigRepo,
         NewConfigStore,
         NewConfigClient,
-        NewConfigRepo,
 
         NewTxManager,
-        wire.Bind(new(tx.Transaction), new(*tx.Manager)),
+        NewTransaction,
 
         NewDemoRepo,
     )
     ```
 
-    [NewTxManager](../internal/data/data.go) 为同库读写和可选的事件运行时提供共享的 `*tx.Manager`。跨仓储用例直接注入 `tx.Transaction`。Wire 根据构造函数参数按需装配依赖。具体用法见[本地事务](data-flow.md#本地事务)。
+    [NewTxManager](../internal/data/data.go) 为同库读写和可选的事件运行时提供共享的 `*tx.Manager`。当用例声明 `tx.Transaction` 参数时，Wire 调用 `NewTransaction(manager)` 传入同一实例。具体用法见[本地事务](data-flow.md#本地事务)。
 
 *   **`internal/biz/core.go`**:
     ```go

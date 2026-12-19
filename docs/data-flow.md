@@ -12,7 +12,7 @@ Service 负责校验请求，Biz 处理用户身份和业务编排，Data 通过
 | 需要独立提交后再通知外部服务 | `uc.tx.InRootTx` | 已有外层事务时拒绝执行 |
 | 必须在事务内执行 | `r.data.tx.TxDB(ctx)` | 锁定快照或写入同库 Outbox，缺少事务时拒绝执行 |
 
-Wire 将 `db` 和基于它创建的 `tx` 注入 Data。[ProviderSet](../internal/data/core.go) 将同一实例绑定到 `tx.Transaction`，需要事务的业务用例直接声明 `tx tx.Transaction`。接入 Outbox、Inbox 或分布式事务参与方时，共享相同的 Manager。模板默认只装配本地事务。
+[ProviderSet](../internal/data/core.go) 注册 `NewTxManager` 和 `NewTransaction`。前者为数据库创建一个 `*tx.Manager`，后者将该实例作为 `tx.Transaction` 返回。跨仓储用例在构造函数中声明 `tx tx.Transaction`，与 Data 及可选的 Outbox、Inbox 或分布式事务参与方共用同一个管理器。模板默认只装配本地事务。
 
 回调内向所有仓储传递 `txCtx`，回调结束后使用外层上下文。遇到跨库或已失效的事务，`Data.DB(ctx)` 通过 GORM 的 `Error` 返回原始错误。必须持有活跃事务时直接检查 `TxDB(ctx)` 的返回值。
 
