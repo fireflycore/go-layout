@@ -4,6 +4,7 @@ import "github.com/fireflycore/gormx"
 
 // Demo 表示示例业务表实体。
 type Demo struct {
+	// TableUUID 提供数据库生成的主键、记录时间和软删除标记。
 	gormx.TableUUID
 
 	// Title 是示例标题。

@@ -5,6 +5,7 @@ import (
 	"errors"
 	pb "go-layout/dep/protobuf/gen/acme/demo/v1"
 	"go-layout/internal/biz"
+	"go-layout/internal/biz/model"
 	"go-layout/internal/data"
 	"go-layout/internal/data/entity"
 	"go-layout/internal/dto"
@@ -19,6 +20,50 @@ import (
 	"google.golang.org/grpc/status"
 	"gorm.io/gorm"
 )
+
+// 创建时经过实际 DTO、用例和仓储，验证写入的实体只使用可信身份作为归属。
+func TestDemoCreateMapping(t *testing.T) {
+	db := &demoDB{}
+	_, d := db.setup(t)
+	user := &micro.UserContext{
+		UserId:   "019adead-2026-7f00-8000-000000000002",
+		AppId:    "019adead-2026-7f00-8000-000000000003",
+		TenantId: "019adead-2026-7f00-8000-000000000004",
+	}
+	ctx := micro.WithContext(t.Context(), &micro.Context{UserContext: user})
+	request := &pb.CreateDemoRequest{
+		Title: "title", Description: "description", Content: "body", Status: 1, Sort: 2,
+	}
+	var inserted *entity.Demo
+	err := d.DB(ctx).Callback().Create().After("gorm:create").Register("test:demo", func(tx *gorm.DB) {
+		inserted, _ = tx.Statement.Dest.(*entity.Demo)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uc := biz.NewDemoUseCase(dto.NewDemoDTO(), data.NewDemoRepo(d))
+	if err := uc.CreateDemo(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	if inserted == nil || inserted.Id != demoId || inserted.UserId != user.UserId ||
+		inserted.AppId != user.AppId || inserted.TenantId != user.TenantId ||
+		inserted.Title != request.Title || inserted.Description != request.Description ||
+		inserted.Content != request.Content || inserted.Status != request.Status || inserted.Sort != request.Sort {
+		t.Fatalf("unexpected demo entity: %+v", inserted)
+	}
+}
+
+func TestDemoCreateFailureLeavesModelUnchanged(t *testing.T) {
+	failure := errors.New("insert failed")
+	db := &demoDB{execErr: failure}
+	_, d := db.setup(t)
+	row := model.Demo{Title: "new"}
+	before := row
+	err := data.NewDemoRepo(d).CreateDemo(t.Context(), &row)
+	if !errors.Is(err, failure) || row != before {
+		t.Fatalf("failed insert: row=%+v err=%v", row, err)
+	}
+}
 
 func TestUpdateDemoTransaction(t *testing.T) {
 	writeErr := errors.New("update failed")
@@ -67,7 +112,7 @@ func TestDemoJoinsOuterTransaction(t *testing.T) {
 	uc := biz.NewDemoUseCase(dto.NewDemoDTO(), demos)
 	failure := errors.New("outer operation failed")
 	err := manager.InTx(t.Context(), func(ctx context.Context) error {
-		row := &entity.Demo{
+		row := &model.Demo{
 			Title:    "old",
 			UserId:   "019adead-2026-7f00-8000-000000000002",
 			AppId:    "019adead-2026-7f00-8000-000000000003",
@@ -76,8 +121,8 @@ func TestDemoJoinsOuterTransaction(t *testing.T) {
 		if err := demos.CreateDemo(ctx, row); err != nil {
 			return err
 		}
-		if row.Id != demoId {
-			return errors.New("missing generated demo UUID")
+		if row.Id != demoId || row.CreatedAt.IsZero() || row.UpdatedAt.IsZero() {
+			return errors.New("missing generated demo UUID or timestamps")
 		}
 		if err := uc.UpdateDemo(ctx, &pb.UpdateDemoRequest{
 			Id:    row.Id,
@@ -99,7 +144,7 @@ func TestDemoRejectsInvalidTransaction(t *testing.T) {
 	demos := data.NewDemoRepo(d)
 	other, _ := new(demoDB).setup(t)
 	err := other.InTx(t.Context(), func(ctx context.Context) error {
-		if err := demos.UpdateDemo(ctx, &pb.UpdateDemoRequest{Id: demoId}); !errors.Is(err, tx.ErrDBMismatch) {
+		if err := demos.UpdateDemo(ctx, &model.DemoUpdate{Id: demoId}); !errors.Is(err, tx.ErrDBMismatch) {
 			t.Fatalf("foreign update: %v", err)
 		}
 		if err := manager.InTx(ctx, func(context.Context) error {
@@ -139,10 +184,14 @@ func TestDemoQueryAndDeleteErrors(t *testing.T) {
 		AppId:  "019adead-2026-7f00-8000-000000000003",
 	}
 	ctx := micro.WithContext(t.Context(), &micro.Context{UserContext: user})
-	request := &pb.GetDemoListRequest{SearchKey: "old"}
+	request := &pb.GetDemoListRequest{SearchKey: "old", Page: 2, PageSize: 10}
 	list, err := srv.GetDemoList(ctx, request)
-	if err != nil || list.Total != 1 || len(list.List) != 1 || list.List[0].Title != "old" {
+	if err != nil || list.Total != 1 || len(list.List) != 1 || list.List[0].Title != "old" ||
+		list.List[0].Id != demoId || list.List[0].Description != "keep" || list.List[0].Status != 1 || list.List[0].Sort != 2 {
 		t.Fatalf("list=%v err=%v", list, err)
+	}
+	if len(db.calls) != 2 || !strings.Contains(db.calls[1], "ORDER BY sort ASC, id ASC") || !strings.Contains(db.calls[1], "OFFSET") {
+		t.Fatalf("unexpected pagination: %v", db.calls)
 	}
 	for _, query := range db.calls {
 		for _, part := range []string{`FROM "demo"`, "user_id = $", "app_id = $", "title LIKE $", "deleted_at"} {
@@ -152,9 +201,12 @@ func TestDemoQueryAndDeleteErrors(t *testing.T) {
 		}
 	}
 
-	if row, err := uc.GetDemoInfo(ctx, demoId); err != nil || row.Title != "old" || row.Author != nil ||
+	if row, err := uc.GetDemoInfo(ctx, demoId); err != nil || row.Id != demoId || row.Title != "old" || row.Author != nil ||
 		row.CreatedAt != "2026-01-01T12:30:59.245Z" || row.UpdatedAt != "" {
 		t.Fatalf("detail=%v err=%v", row, err)
+	}
+	if detail := db.calls[len(db.calls)-1]; !strings.Contains(detail, `FROM "demo"`) || !strings.Contains(detail, "deleted_at") {
+		t.Fatalf("unexpected detail query: %s", detail)
 	}
 	calls := len(db.calls)
 	anonymous := micro.WithContext(t.Context(), &micro.Context{})
@@ -192,7 +244,7 @@ func TestDemoNotFound(t *testing.T) {
 	_, d := db.setup(t)
 	demos := data.NewDemoRepo(d)
 	_, readErr := demos.GetDemoInfo(t.Context(), demoId)
-	updateErr := demos.UpdateDemo(t.Context(), &pb.UpdateDemoRequest{Id: demoId, Title: "new"})
+	updateErr := demos.UpdateDemo(t.Context(), &model.DemoUpdate{Id: demoId, Title: "new"})
 	for _, err := range []error{readErr, updateErr} {
 		if status.Code(err) != codes.NotFound || !errors.Is(err, gorm.ErrRecordNotFound) {
 			t.Fatalf("missing record: %v", err)

@@ -11,7 +11,9 @@ import (
 
 // DemoUseCase 编排身份读取、数据转换和仓储调用。
 type DemoUseCase struct {
-	dto  convert.DemoConvert
+	// dto 负责 RPC 消息与业务模型的转换。
+	dto convert.DemoConvert
+	// repo 提供当前调用上下文中的 Demo 读写能力。
 	repo repo.DemoRepo
 }
 
@@ -31,7 +33,7 @@ func (uc *DemoUseCase) CreateDemo(ctx context.Context, request *pb.CreateDemoReq
 		return err
 	}
 
-	// 先把请求转换成实体，再由上下文补齐租户、应用和用户边界。
+	// 记录归属只取自可信上下文。
 	row := uc.dto.ToCreate(request)
 	row.AppId = user.AppId
 	row.UserId = user.UserId
@@ -47,7 +49,10 @@ func (uc *DemoUseCase) GetDemoList(ctx context.Context, request *pb.GetDemoListR
 		return &pb.GetDemoListResponse{}
 	}
 
-	rows, total := uc.repo.GetDemoList(ctx, sc.UserContext, request)
+	query := uc.dto.ToListQuery(request)
+	query.UserId = sc.UserContext.UserId
+	query.AppId = sc.UserContext.AppId
+	rows, total := uc.repo.GetDemoList(ctx, query)
 	return &pb.GetDemoListResponse{
 		Total: total,
 		List:  uc.dto.ToList(rows),
@@ -65,7 +70,7 @@ func (uc *DemoUseCase) GetDemoInfo(ctx context.Context, id string) (*pb.Demo, er
 
 // UpdateDemo 更新 Demo 数据。
 func (uc *DemoUseCase) UpdateDemo(ctx context.Context, request *pb.UpdateDemoRequest) error {
-	return uc.repo.UpdateDemo(ctx, request)
+	return uc.repo.UpdateDemo(ctx, uc.dto.ToUpdate(request))
 }
 
 // DeleteDemo 删除 Demo 数据。

@@ -11,7 +11,6 @@ go get \
     github.com/fireflycore/go-utils@v0.3.10 \
     github.com/fireflycore/gormx@v1.1.3 \
     buf.build/go/protovalidate@v1.1.3 \
-    github.com/google/uuid@v1.6.0 \
     github.com/google/wire@v0.7.0 \
     github.com/grpc-ecosystem/go-grpc-middleware@v1.4.0 \
     github.com/grpc-ecosystem/grpc-gateway/v2@v2.29.0 \
@@ -23,6 +22,5 @@ go get \
     google.golang.org/genproto/googleapis/api@v0.0.0-20260803160001-6ac0973c030d \
     google.golang.org/grpc@v1.83.2 \
     google.golang.org/protobuf@v1.36.11 \
-    gorm.io/datatypes@v1.2.7 \
     gorm.io/driver/postgres@v1.6.0 \
     gorm.io/gorm@v1.31.1

@@ -10,8 +10,10 @@ import (
 
 // DemoService 负责 Demo 的 gRPC 入口校验和响应组装。
 type DemoService struct {
+	// UnimplementedDemoServiceServer 为新增但尚未实现的 RPC 提供默认响应。
 	pb.UnimplementedDemoServiceServer
 
+	// uc 执行身份检查和业务编排，协议校验由当前入口完成。
 	uc *biz.DemoUseCase
 }
 
