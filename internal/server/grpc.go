@@ -22,8 +22,10 @@ import (
 
 // GrpcServer 表示业务 gRPC 服务实例。
 type GrpcServer struct {
+	// lister 在装配时绑定业务端口，启动失败时也需要关闭。
 	lister net.Listener
-	srv    *grpc.Server
+	// srv 托管业务方法、健康检查和在途请求的优雅停机。
+	srv *grpc.Server
 }
 
 // NewGrpcServer 创建 gRPC 服务实例。

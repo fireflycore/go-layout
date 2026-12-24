@@ -24,6 +24,7 @@ type AppServer struct {
 	// GrpcServer 承载业务 gRPC API。
 	GrpcServer *GrpcServer
 
+	// log 记录进程级启停和监听错误。
 	log *logger.ServerLogger
 }
 
@@ -60,6 +61,7 @@ func (s *AppServer) Run(ctx context.Context) error {
 	return s.SidecarAgent.Run(ctx)
 }
 
+// serve 并发托管两个监听器，任一退出时交由 SidecarAgent 统一收尾。
 func (s *AppServer) serve(ctx context.Context) error {
 	errCh := make(chan error, 2)
 	go func() { errCh <- s.ManagedServer.Serve() }()

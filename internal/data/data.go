@@ -25,10 +25,14 @@ import (
 
 // Data 保存仓储共享的连接。
 type Data struct {
-	db  *gorm.DB
-	tx  *tx.Manager
+	// db 持有服务共享的 PostgreSQL 根连接，仓储通过 DB(ctx) 选择事务。
+	db *gorm.DB
+	// tx 管理同库事务，供仓储、业务用例和可选的事件运行时共用。
+	tx *tx.Manager
+	// rdb 是进程共享的 Redis 客户端。
 	rdb *redis.Client
-	nc  *nats.Conn // 未配置消息总线时为空。
+	// nc 是可选的 NATS 连接，未配置 messaging/nats 时为空。
+	nc *nats.Conn
 }
 
 // NewData 注入数据库、事务管理器、缓存和可选的消息连接。

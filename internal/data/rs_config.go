@@ -8,12 +8,15 @@ import (
 	microConfig "github.com/fireflycore/go-micro/config"
 )
 
-// configRepo 负责从统一配置 Store 读取并解码对象存储配置。
+// configRepo 读取当前服务环境中的原始配置，由调用方按目标类型解码。
 type configRepo struct {
-	store  microConfig.Store
+	// store 在缓存客户端不可用时直接读取配置。
+	store microConfig.Store
+	// client 优先复用共享缓存，未装配时为空。
 	client microConfig.Client
-
-	confUtils       *conf.Utils
+	// confUtils 供需要解码的配置方法使用，读取原文时无需调用。
+	confUtils *conf.Utils
+	// bootstrapConfig 提供固定的运行环境，避免调用方跨环境读取。
 	bootstrapConfig *conf.BootstrapConfig
 }
 

@@ -17,6 +17,7 @@ import (
 
 // SidecarStatusProvider 抽象 sidecar 生命周期状态读取能力。
 type SidecarStatusProvider interface {
+	// Status 返回当前连接、注册和重放状态的只读快照。
 	Status() agent.Status
 }
 
