@@ -41,8 +41,14 @@
     - 准备独立 AuthzSign Ed25519 公钥并配置 `authz_verification.public_key_path/kid/issuer`；示例只提供路径，不包含密钥。缺失配置或公钥加载失败时，业务 gRPC 在监听前启动失败。
     - 修改 `conf/consul.json`，填写 Consul 地址、协议、数据中心与令牌。
     - 在当前应用和环境的 Consul Store 中准备 `database/postgres` 和 `database/redis`。模板使用 PostgreSQL，启动时读取这两个数据库配置键。沿用旧模板配置的服务需先准备 PostgreSQL 配置和业务表，切换配置不会迁移数据。
-    - 使用消息总线时，通过 Config 发布 `messaging/nats`，填写 `address`、`username`、`password`、`tls`。Wire 在进程内复用一条连接，未配置时跳过。依赖事件的服务按[事件分层与装配](docs/architecture.md#业务服务的事件分层)将连接改为必填，对齐 `go-event-driven v0.1.6` 后用 `adapter.RegisterEvents` 和 `Catalog.Bindings` 声明发布、订阅与回执，并预先配置对应的 JetStream 资源。
+    - 使用消息总线时，通过 Config 发布 `messaging/nats`，填写 `address`、`username`、`password`、`tls`。Wire 在进程内复用一条连接。只有配置键缺失时才跳过，读取、解码或连接失败会中止启动。
     - 默认关闭自动迁移。保留 Demo 时，表名固定为 `demo`，UUID 主键默认值依赖数据库中的 `uuidv7()` 函数，详见[配置管理](docs/architecture.md#配置管理实现)。
+
+### 选择是否接入事件
+
+普通服务可省略 `messaging/nats`。[internal/event](internal/event/doc.go) 及其四个子包只保留职责说明。配置 NATS 后，模板只建立共享连接，不创建事件表、JetStream 资源或后台任务。
+
+依赖事件的服务按[事件分层与装配](docs/architecture.md#业务服务的事件分层)将连接设为必填，准备数据库和 JetStream 资源，再接入运行时、就绪检查和停机流程。已使用旧版事件协议的服务升级到 v0.1.6 时，还需核对事件类型、主题和订阅绑定。
 
 ### 常用命令
 
@@ -74,9 +80,9 @@
 
 ## Context 迁移边界
 
-当前 `go.mod` 使用 Go `1.27.3`，依赖 `go-micro v1.7.6`、`go-consul v0.4.8`、`go-redis v0.1.6`、`go-utils v0.3.10`、`gormx v1.1.3` 和 `go-event-driven v0.1.5`。签名协议沿用 `v1.7.3`，与更早的旧协议不兼容，须协调签发端及全部在线验签端一起切换或回退，不支持双读和缺字段回退。
+当前 `go.mod` 使用 Go `1.27.3`，依赖 `go-micro v1.7.6`、`go-consul v0.4.8`、`go-redis v0.1.6`、`go-utils v0.3.10`、`gormx v1.1.3` 和 `go-event-driven v0.1.6`。签名协议沿用 `v1.7.3`，与更早的旧协议不兼容，须协调签发端及全部在线验签端一起切换或回退，不支持双读和缺字段回退。
 
-Demo 创建要求可信用户身份。缺少用户时，列表直接返回空分页，创建返回未认证错误。列表按用户和应用过滤，详情、更新、删除按主键定位，统计仅按可选状态过滤。实际服务需要按业务补充所有权和租户范围校验。
+Demo 通过[业务模型](internal/biz/model/demo.go)在用例和仓储间传递数据，GORM 实体仅在 Data 层使用。创建要求可信用户身份。缺少用户时，列表直接返回空分页，创建返回未认证错误。列表按用户和应用过滤，详情、更新、删除按主键定位，统计仅按可选状态过滤。实际服务需要按业务补充所有权和租户范围校验。
 
 普通业务和事件接入共用 `gormx/tx.Manager`。单次读写调用 `Data.DB(ctx)`，单仓储多步操作使用 `r.data.tx.Transaction(ctx, fn)`，跨仓储用例通过 Wire 注入 `tx.Transaction`，调用 `uc.tx.InTx`。详见[数据流与事务](docs/data-flow.md)。
 

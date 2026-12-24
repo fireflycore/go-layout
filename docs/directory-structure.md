@@ -25,6 +25,11 @@
 │   ├── dep/                    # [依赖] 基础设施适配层 (Infrastructure)
 │   ├── error/                  # [业务] 业务错误定义
 │   ├── dto/                    # [转换] DTO 注册与入口
+│   ├── event/                  # [可选] 事件目录与运行时装配，默认仅有包说明
+│   │   ├── model/              # em 事件契约与标识
+│   │   ├── handle/             # eh 消费入口
+│   │   ├── publish/            # ep 发布与回执适配
+│   │   └── worker/             # ew 业务后台调度
 │   ├── server/                 # [服务] gRPC、management、sidecar 生命周期托管
 │   └── service/                # [接口] 应用服务层 (Application Service)
 ├── buf.gen.yaml                # [工具] Buf 生成 Go 代码与 gateway.manifest.json
@@ -39,17 +44,17 @@
 ### 1. `internal/biz` (业务逻辑层)
 **职责**：定义业务接口、实现核心业务逻辑。该层**不应该**依赖 `data` 或 `service` 层，保持纯净。
 
-- `convert/`: **[开发区]** 定义 DTO 与内部模型（PO/DO）的转换接口。
+- `convert/`: **[开发区]** 定义 RPC 消息与业务模型之间的转换接口。
   - `demo.go`: 示例转换接口。
 - `model/`: **[开发区]** 定义领域对象 (DO)。
   - `demo.go`: 示例领域对象。
-- `repo/`: **[开发区]** 定义数据访问接口 (Repository Interfaces)。**注意：这里只定义接口，实现在 `data` 层。**
+- `repo/`: **[开发区]** 定义用例所需的接口。存储和远程调用由 `data` 实现，事件发布与回执读取由 `event/publish` 实现。
   - `demo.go` 定义 `DemoRepo`。
 - `core.go`: **[配置]** Wire ProviderSet，注册本层的所有 UseCase。
 - `demo.go`: **[开发区]** `DemoUseCase` 实现，编排业务逻辑。
 
 ### 2. `internal/data` (数据访问层)
-数据层实现 `biz/repo` 中定义的接口，管理 PostgreSQL 连接、Redis 客户端和配置存储。
+数据层实现存储与远程访问接口，管理 PostgreSQL、Redis、可选的 NATS 连接和配置存储，负责业务模型与持久化实体之间的映射。
 
 - `entity/`: **[开发区]** 定义持久化对象 (PO)，即数据库表结构映射 (GORM Model)。
   - `demo.go`: `Demo` 表结构定义。
@@ -90,6 +95,10 @@
 - `telemetry.go`: 基于 `bootstrap.json` 的 app/service 身份创建 OTel providers。
 - 当前目录主要承载 `telemetry/logger/invocation` 相关依赖注入，不再单独保留旧版 remote logger repo。
 
+### 7. `internal/event` (事件适配层)
+
+默认只保留 [doc.go](../internal/event/doc.go) 和四个子包的说明。接入时按[事件分层与装配](architecture.md#业务服务的事件分层)实现所需能力。业务判断交给用例，运行时启停、就绪和状态输出由 `server` 负责。
+
 ## 开发者修改指南
 
 | 任务 | 涉及目录/文件 | 说明 |
@@ -97,8 +106,9 @@
 | **新增 API** | `dep/protobuf/gen/` (外部) -> `internal/service/` | 首先在 Proto 仓库定义，更新 `dep`，然后在 `service` 实现接口。 |
 | **新增业务逻辑** | `internal/biz/` | 在 `biz` 创建 UseCase，定义 Repo 接口。 |
 | **新增数据库表** | `internal/data/entity/` -> `internal/data/` | 定义 PO 结构体，实现 Repo 接口。 |
+| **接入事件** | `internal/event/`、`internal/biz/repo/`、`internal/server/` | 注册契约与绑定，按需接入处理器、发布器和调度器，补充生命周期与管理端口。 |
 | **新增配置项** | `internal/conf/` | 修改 `BootstrapConfig` 或新增配置 Loader。 |
-| **依赖注入注册** | 各层的 `core.go` -> `cmd/server/wire.go` | 每次新增 struct 需在对应的 `core.go` 中注册，并执行 `wire ./cmd/server`（或 `make init`）。 |
+| **依赖注入注册** | 各层的 `core.go` -> `cmd/server/wire.go` | 需要注入的组件由显式 `New...` 构造函数返回，在对应的 `core.go` 中注册，并执行 `wire ./cmd/server`（或 `make init`）。 |
 | **日常启动** | `makefile` + `cmd/server/` | 当前 `make run` 只负责 `go run ./cmd/server`；若改动生成链路或依赖注入，需要先显式执行 `make init`。 |
 | **运行链路排查** | `cmd/server/` + `internal/server/` + `internal/conf/bootstrap.go` | 统一从 `agent.Agent`、management 端口和 sidecar-agent 状态入手排查。 |
 

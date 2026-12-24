@@ -10,8 +10,9 @@
 - **配置管理**：启动时读取 `bootstrap.json` 与 `consul.json`，再通过 Consul Store 统一拉取多环境运行配置。`config` 数据面支持热更新，但当前模板默认只做启动期加载，未内置运行时 `Watcher` 重载链路。
 - **统一运行托管**：默认接入 `go-consul/agent.Agent`，统一托管业务 gRPC、management 端口和 sidecar-agent watch/replay 生命周期。
 - **目标身份链路**：入站由 authz 写入 `x-firefly-authz-sign`，业务 gRPC 入口必须本地验签；出站由 `go-micro/invocation` 清理旧上下文，并通过当前服务的 provider 覆盖 `x-firefly-service-authority`。
-- **数据转换**：集成 `Goverter`，自动生成高效的 DTO <-> PO/DO 转换代码，拒绝反射。
+- **数据转换**：集成 `Goverter`，自动生成 RPC 消息与业务模型之间的转换代码，持久化映射由 Data 负责。
 - 模板通过 `gormx` 连接 PostgreSQL，通过 `Data.DB(ctx)` 复用调用方事务。服务启动时从 Consul Store 读取 `database/postgres` 和 `database/redis`，以及可选的 `messaging/nats`。
+- **可选事件能力** 预留 `internal/event` 及四个子包。按[事件分层与装配](architecture.md#业务服务的事件分层)接入时再注册运行时。
 - **示例模块**：内置完整的 `Demo` 模块，展示了从 API 定义到数据库存储的完整链路，作为开发的参考范本。
 
 ## 快速开始
@@ -90,6 +91,13 @@ make run
 ### Goverter (数据转换)
 - **定义**：在 `internal/biz/convert` 中定义接口。
 - **生成**：在项目根目录运行 `make dto`（等价于 `goverter gen ./internal/biz/convert`）。生成代码位于 `dep/dto/`，通过 `internal/dto` 适配为 Biz 层依赖的接口。
+
+## 已有项目同步 Demo 时的注意事项
+
+- 同步 `DemoRepo`、`DemoConvert` 时，一起更新实现、测试替身和调用方。列表条件改用 `model.DemoListQuery`，更新参数改用 `model.DemoUpdate`，创建和查询使用 `model.Demo`。
+- `model.Demo` 直接声明主键和时间字段，移除了嵌入的 `gormx.TableUUID` 和未参与查询的 `UserName`。需要作者信息的业务应显式查询并映射。软删除字段继续由 `entity.Demo` 管理。
+- 模板移除了未使用的 `convert.StringToUUID`。已有业务若依赖它返回的 `datatypes.UUID`，应将持久化类型转换留在 Data 层。
+- 执行 `make dto` 和 `wire ./cmd/server` 重新生成代码，再运行 `make test`。本次 Demo 调整保留原有 RPC 协议和数据库表结构。
 
 ## 目录导航
 - [目录结构详解](directory-structure.md)

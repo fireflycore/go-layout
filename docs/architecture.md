@@ -4,20 +4,25 @@
 
 ## 架构概览
 
-遵循整洁架构 (Clean Architecture) 原则，依赖方向由外向内：
-`Server` -> `Service` -> `Biz` (核心) <- `Data`
+`service` 处理 gRPC 入口，`biz` 组织用例、业务规则与事务。用例通过 `biz/repo` 声明所需能力，通过 `biz/model` 与仓储交换数据。实现层依赖接口定义，用例无需导入具体实现。
 
-但为了工程实现的便利性，我们在物理目录结构上做了一些适配，通过 Go 的 `interface` 和 `Wire` 来管理依赖。
+| 业务需要的能力 | 实现位置 | 示例 |
+| --- | --- | --- |
+| 数据库、缓存、配置与远程调用 | `data` | [DemoRepo](../internal/data/demo.go) 负责持久化、行锁和查询投影 |
+| 事务控制 | `data` | [NewTransaction](../internal/data/data.go) 将共享管理器提供为 `tx.Transaction` |
+| 事件发布、按订阅查询回执 | `event/publish`，按需实现 | 将业务模型适配为 SDK 的 `Publish` 和 `WaitReceipt` 调用 |
+
+[DemoConvert](../internal/biz/convert/demo.go) 只转换 RPC 消息与业务模型。GORM 实体、表名和软删除规则留在 Data 层。具体流程见[数据流与事务](data-flow.md)。
 
 ### 业务服务的事件分层
 
-启用事件的服务统一使用以下目录。暂时没有对应职责的子包用 `doc.go` 说明预留用途，不注册空处理器或后台任务。未接入事件的服务只需保留接入说明。
+模板在 [internal/event](../internal/event/doc.go) 及以下子包中预留 `doc.go`。普通服务沿用默认 Wire 入口。启用事件的服务只实现需要的职责，其余子包保留说明即可。
 
 | 目录 | 导入别名 | 负责的内容 |
 | --- | --- | --- |
 | `internal/event/model` | `em` | 产品、完整事件类型、描述符、逻辑订阅、聚合键和协议结果转换 |
 | `internal/event/handle` | `eh` | 解码载荷，校验信封与快照，传递事务上下文，调用业务用例并转换处理结果 |
-| `internal/event/publish` | `ep` | 实现 `biz/repo` 的发布和回执接口，编码快照，生成发布参数，匹配指定订阅的结果 |
+| `internal/event/publish` | `ep` | 实现 `biz/repo` 的发布和回执接口，校验并编码快照，生成发布参数，匹配指定订阅的结果 |
 | `internal/event/worker` | `ew` | 调度业务核对，处理取消、空闲等待和日志。规则、重试条件和结果判定交给用例 |
 | `internal/event` | `event` | `core.go` 提供 Wire 集合，`catalog.go` 集中注册事件，`application.go` 绑定资源并装配运行时 |
 
@@ -25,7 +30,16 @@
 
 `data` 建立连接和事务管理器，实现业务表读写、锁、投影、回执关联查询和远程核对。查询需要协议标识时可引用 `event/model`，该包保持独立，不依赖仓储实现或运行时装配。`event/publish` 直接调用 SDK 的 `Publish` 与 `WaitReceipt`。SDK 负责 Outbox、Inbox、回执、投递与隔离。业务事务传入同一个 `txCtx`，提交成功后才用外层上下文等回执。`server` 统一管理启动、就绪、状态和停机。
 
-模板本身保留可选的 NATS 连接。采用产品流和 `Catalog.Bindings` 的服务需先对齐 `go-event-driven v0.1.6` 的契约与资源配置。启用事件时在 `cmd/server/wire.go` 加入 `event.ProviderSet`，先构造消费与核对用例，再装配事件运行时、发布适配器和主动写入用例。消费与核对用例不注入依赖同一运行时的发布器，避免 Wire 构造循环。
+#### 启用事件的步骤
+
+1. **准备资源**。将 `messaging/nats` 改为必填，提前准备事件表、产品与环境对应的事件流、回执流和所需的持久消费者。数据库的 `cfg.WithAutoMigrate(false)` 和 SDK 的 `bindings.WithAutoMigrate(false)` 分别控制表结构和订阅迁移。常规启动都保持关闭。
+2. **注册契约**。在 `catalog.go` 用 `adapter.RegisterEvents` 集中声明发布和订阅，在 `application.go` 用 `catalog.Bindings` 绑定产品、环境、服务和回执方向。将同一个 `*tx.Manager`、`*nats.Conn` 和服务日志传给 `adapter.NewApplication`。
+3. **组装依赖**。在 `internal/event/core.go` 声明 `event.ProviderSet`，将它加入 `cmd/server/wire.go` 的 `biz.ProviderSet` 与 `service.ProviderSet` 之间。Wire 按参数依赖构造对象。让消费和核对用例独立于发布器，依次构造处理器、目录、运行时、发布适配器和主动写入用例。把同一运行时的发布器注入消费或核对用例会形成构造循环。
+4. **托管生命周期**。在 `server` 内异步执行阻塞的 `Application.Run`，在有限时间内等待 `Ready()`，预检通过后再调用 `SidecarAgent.Run`。启动超时或失败时回收已创建的资源，运行时意外退出时触发摘流并保留退出错误。
+5. **提供运行状态**。事件未就绪时 `/ready` 返回 HTTP 503。`/info` 提供 `events` 状态、Worker 和指标摘要，不输出连接凭证、原始载荷等敏感信息。
+6. **按顺序停机**。先摘流并等待在途请求收尾，再调用 `Application.Stop` 并等待 `Run` 退出，最后停止凭证刷新并释放出站连接。共享 NATS 和数据库由 Wire 清理。
+
+验证时分别覆盖资源缺失、预检失败、运行中异常、在途请求停机和[协议校验失败](protovalidate.md#校验边界)。未启用事件的模板不注册事件运行时，管理端口保持原有行为。
 
 ## 依赖注入 (Wire) 详解
 
@@ -51,7 +65,16 @@ func wireApp() (*App, func(), error) {
 ```
 
 ### 2. 各层 ProviderSet
-每个层级目录下都有一个 `core.go`，定义了该层对外提供的组件集合。
+已启用的组件在所属层的 `core.go` 注册。接口依赖由显式的 `New...` 构造函数返回，避免使用 `wire.Bind`。同一实例可以通过多个构造函数提供不同的接口视图。
+
+```go
+// NewTransaction 将仓储共用的事务管理器提供给业务用例。
+func NewTransaction(manager *tx.Manager) tx.Transaction {
+    return manager
+}
+```
+
+启用发布能力时，`event/publish` 同样可以实现 `NewRuntime(app *adapter.Application) Runtime`，直接返回由 `server` 托管的 `app`。接口只声明发布端需要的方法。
 
 *   **`internal/data/core.go`**:
     ```go
