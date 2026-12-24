@@ -9,6 +9,24 @@
 
 但为了工程实现的便利性，我们在物理目录结构上做了一些适配，通过 Go 的 `interface` 和 `Wire` 来管理依赖。
 
+### 业务服务的事件分层
+
+启用事件的服务统一使用以下目录。暂时没有对应职责的子包用 `doc.go` 说明预留用途，不注册空处理器或后台任务。未接入事件的服务只需保留接入说明。
+
+| 目录 | 导入别名 | 负责的内容 |
+| --- | --- | --- |
+| `internal/event/model` | `em` | 产品、完整事件类型、描述符、逻辑订阅、聚合键和协议结果转换 |
+| `internal/event/handle` | `eh` | 解码载荷，校验信封与快照，传递事务上下文，调用业务用例并转换处理结果 |
+| `internal/event/publish` | `ep` | 实现 `biz/repo` 的发布和回执接口，编码快照，生成发布参数，匹配指定订阅的结果 |
+| `internal/event/worker` | `ew` | 调度业务核对，处理取消、空闲等待和日志。规则、重试条件和结果判定交给用例 |
+| `internal/event` | `event` | `core.go` 提供 Wire 集合，`catalog.go` 集中注册事件，`application.go` 绑定资源并装配运行时 |
+
+`service` 和 `event/handle` 分别适配 gRPC 请求与事件，二者直接调用 `biz`。业务用例负责事实、版本、摘要和事务，使用 `biz/model` 表达结果，用 `biz/repo` 声明依赖。业务拒绝由各入口转换为 gRPC 错误或拒绝回执，存储故障保留可重试语义。可复用已有的快照 Proto，不在 `event/model` 重抄消息字段。
+
+`data` 建立连接和事务管理器，实现业务表读写、锁、投影、回执关联查询和远程核对。查询需要协议标识时可引用 `event/model`，该包保持独立，不依赖仓储实现或运行时装配。`event/publish` 直接调用 SDK 的 `Publish` 与 `WaitReceipt`。SDK 负责 Outbox、Inbox、回执、投递与隔离。业务事务传入同一个 `txCtx`，提交成功后才用外层上下文等回执。`server` 统一管理启动、就绪、状态和停机。
+
+模板本身保留可选的 NATS 连接。采用产品流和 `Catalog.Bindings` 的服务需先对齐 `go-event-driven v0.1.6` 的契约与资源配置。启用事件时在 `cmd/server/wire.go` 加入 `event.ProviderSet`，先构造消费与核对用例，再装配事件运行时、发布适配器和主动写入用例。消费与核对用例不注入依赖同一运行时的发布器，避免 Wire 构造循环。
+
 ## 依赖注入 (Wire) 详解
 
 `go-layout` 深度集成了 Google Wire，通过依赖注入管理各个组件的生命周期。理解这一点对于在模板中新增功能至关重要。

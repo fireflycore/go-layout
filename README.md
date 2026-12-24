@@ -41,7 +41,7 @@
     - 准备独立 AuthzSign Ed25519 公钥并配置 `authz_verification.public_key_path/kid/issuer`；示例只提供路径，不包含密钥。缺失配置或公钥加载失败时，业务 gRPC 在监听前启动失败。
     - 修改 `conf/consul.json`，填写 Consul 地址、协议、数据中心与令牌。
     - 在当前应用和环境的 Consul Store 中准备 `database/postgres` 和 `database/redis`。模板使用 PostgreSQL，启动时读取这两个数据库配置键。沿用旧模板配置的服务需先准备 PostgreSQL 配置和业务表，切换配置不会迁移数据。
-    - 使用消息总线时，通过 Config 发布 `messaging/nats`，填写 `address`、`username`、`password`、`tls`。Wire 在进程内复用一条连接，未配置时跳过。依赖事件的服务需将连接改为必填，在代码中用 `adapter.RegisterEvents` 和 `Catalog.Bindings` 声明发布、订阅与回执，并预先配置对应的 JetStream 资源。
+    - 使用消息总线时，通过 Config 发布 `messaging/nats`，填写 `address`、`username`、`password`、`tls`。Wire 在进程内复用一条连接，未配置时跳过。依赖事件的服务按[事件分层与装配](docs/architecture.md#业务服务的事件分层)将连接改为必填，对齐 `go-event-driven v0.1.6` 后用 `adapter.RegisterEvents` 和 `Catalog.Bindings` 声明发布、订阅与回执，并预先配置对应的 JetStream 资源。
     - 默认关闭自动迁移。保留 Demo 时，表名固定为 `demo`，UUID 主键默认值依赖数据库中的 `uuidv7()` 函数，详见[配置管理](docs/architecture.md#配置管理实现)。
 
 ### 常用命令
