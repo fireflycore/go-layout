@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 # 一次解析整组版本，避免逐条 go get 时短暂降级其他框架依赖。
 go get \
     github.com/fireflycore/go-consul@v0.4.8 \
-    github.com/fireflycore/go-event-driven@v0.1.5 \
+    github.com/fireflycore/go-event-driven@v0.1.6 \
     github.com/fireflycore/go-micro@v1.7.6 \
     github.com/fireflycore/go-redis@v0.1.6 \
     github.com/fireflycore/go-utils@v0.3.10 \
