@@ -78,9 +78,15 @@
 - 出站传播：每次独立构造允许列表，私有继承用户凭证，服务凭证来自当前 provider，不传播上一跳 AuthzSign；缺失或获取失败直接拒绝，不降级为用户直调。Invoke 方法来自当前实际入口，OTel 使用当前活动 span。
 - ORM 日志：通过 `WithLogIdentityReader` 注入框架五项可信身份，不解析原始 metadata 或增加身份集合。
 
+## 基础依赖升级
+
+在模板根目录执行 `bash update.sh`，一次解析 [脚本](update.sh) 中指定的版本。按项目流程生成 Proto、DTO 和 Wire 文件后，再执行 `GOWORK=off go mod tidy` 和 `GOWORK=off go mod verify`。生成前整理依赖可能移除仅由生成代码引用的模块。
+
+模板使用 `go-micro v1.7.7` 和 OpenTelemetry SDK `v1.47.0`。从 `go-micro v1.7.6` 升级时请先更新 go-micro，再升级 SDK。旧版固定的资源 Schema 与 SDK `v1.48.0` 的默认资源冲突，可能导致启动失败。新版沿用 SDK 默认资源的 Schema。调整遥测依赖后，在完成代码生成的模板根目录执行 `GOWORK=off go test -count=1 ./internal/dep github.com/fireflycore/go-micro/telemetry`，验证资源初始化和指标导出。
+
 ## Context 迁移边界
 
-当前 `go.mod` 使用 Go `1.27.3`，依赖 `go-micro v1.7.6`、`go-consul v0.4.8`、`go-redis v0.1.6`、`go-utils v0.3.10`、`gormx v1.1.3` 和 `go-event-driven v0.1.6`。签名协议沿用 `v1.7.3`，与更早的旧协议不兼容，须协调签发端及全部在线验签端一起切换或回退，不支持双读和缺字段回退。
+当前 `go.mod` 使用 Go `1.27.3`，依赖 `go-micro v1.7.7`、`go-consul v0.4.9`、`go-redis v0.1.7`、`go-utils v0.3.11`、`gormx v1.1.4` 和 `go-event-driven v0.1.7`。签名协议沿用 `v1.7.3`，与更早的旧协议不兼容，须协调签发端及全部在线验签端一起切换或回退，不支持双读和缺字段回退。
 
 Demo 通过[业务模型](internal/biz/model/demo.go)在用例和仓储间传递数据，GORM 实体仅在 Data 层使用。创建要求可信用户身份。缺少用户时，列表直接返回空分页，创建返回未认证错误。列表按用户和应用过滤，详情、更新、删除按主键定位，统计仅按可选状态过滤。实际服务需要按业务补充所有权和租户范围校验。
 
