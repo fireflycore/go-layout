@@ -32,7 +32,11 @@ func TestDemoCreateMapping(t *testing.T) {
 	}
 	ctx := micro.WithContext(t.Context(), &micro.Context{UserContext: user})
 	request := &pb.CreateDemoRequest{
-		Title: "title", Description: "description", Content: "body", Status: 1, Sort: 2,
+		Title:       "title",
+		Description: "description",
+		Content:     "body",
+		Status:      1,
+		Sort:        2,
 	}
 	var inserted *entity.Demo
 	err := d.DB(ctx).Callback().Create().After("gorm:create").Register("test:demo", func(tx *gorm.DB) {
@@ -184,7 +188,11 @@ func TestDemoQueryAndDeleteErrors(t *testing.T) {
 		AppId:  "019adead-2026-7f00-8000-000000000003",
 	}
 	ctx := micro.WithContext(t.Context(), &micro.Context{UserContext: user})
-	request := &pb.GetDemoListRequest{SearchKey: "old", Page: 2, PageSize: 10}
+	request := &pb.GetDemoListRequest{
+		SearchKey: "old",
+		Page:      2,
+		PageSize:  10,
+	}
 	list, err := srv.GetDemoList(ctx, request)
 	if err != nil || list.Total != 1 || len(list.List) != 1 || list.List[0].Title != "old" ||
 		list.List[0].Id != demoId || list.List[0].Description != "keep" || list.List[0].Status != 1 || list.List[0].Sort != 2 {
@@ -227,7 +235,8 @@ func TestDemoQueryAndDeleteErrors(t *testing.T) {
 		t.Fatalf("detail: %v", err)
 	}
 	db.readErr = nil
-	db.countErr, db.execErr = failure, failure
+	db.countErr = failure
+	db.execErr = failure
 	if list, err := srv.GetDemoList(ctx, request); err != nil || list.Total != 0 || len(list.List) != 0 {
 		t.Fatalf("list=%v err=%v", list, err)
 	}
@@ -244,7 +253,10 @@ func TestDemoNotFound(t *testing.T) {
 	_, d := db.setup(t)
 	demos := data.NewDemoRepo(d)
 	_, readErr := demos.GetDemoInfo(t.Context(), demoId)
-	updateErr := demos.UpdateDemo(t.Context(), &model.DemoUpdate{Id: demoId, Title: "new"})
+	updateErr := demos.UpdateDemo(t.Context(), &model.DemoUpdate{
+		Id:    demoId,
+		Title: "new",
+	})
 	for _, err := range []error{readErr, updateErr} {
 		if status.Code(err) != codes.NotFound || !errors.Is(err, gorm.ErrRecordNotFound) {
 			t.Fatalf("missing record: %v", err)

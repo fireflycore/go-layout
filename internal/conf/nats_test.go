@@ -13,10 +13,17 @@ import (
 func TestNewNATSConfig(t *testing.T) {
 	utils := NewConfigUtils(crypto.NewAESCrypto(), compress.NewZstd())
 	bootstrap := &BootstrapConfig{}
-	bootstrap.App.Id, bootstrap.App.Env, bootstrap.App.Secret = "service", "test", "0123456789abcdef"
+	bootstrap.App.Id = "service"
+	bootstrap.App.Env = "test"
+	bootstrap.App.Secret = "0123456789abcdef"
 	store := &postgresStore{err: config.ErrResourceNotFound}
 	cfg, err := NewNATSConfig(utils, bootstrap, store)
-	if err != nil || cfg != nil || len(store.keys) != 1 || store.keys[0] != (config.Key{AppId: "service", Env: "test", Group: "messaging", Key: "nats"}) {
+	if err != nil || cfg != nil || len(store.keys) != 1 || store.keys[0] != (config.Key{
+		AppId: "service",
+		Env:   "test",
+		Group: "messaging",
+		Key:   "nats",
+	}) {
 		t.Fatalf("optional configuration: key=%+v err=%v", store.keys, err)
 	}
 	store.err = context.DeadlineExceeded
@@ -29,7 +36,11 @@ func TestNewNATSConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.err, store.raw = nil, &config.Raw{Content: []byte(payload), Encrypted: true}
+	store.err = nil
+	store.raw = &config.Raw{
+		Content:   []byte(payload),
+		Encrypted: true,
+	}
 	cfg, err = NewNATSConfig(utils, bootstrap, store)
 	if err != nil {
 		t.Fatal(err)

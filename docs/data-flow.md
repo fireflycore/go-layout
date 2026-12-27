@@ -46,6 +46,6 @@ x-firefly-service-authority
 x-firefly-authz-sign
 ```
 
-入站时，Envoy ext_authz 调用 authz 完成权限判定。业务 gRPC 入口必须验证本跳 `x-firefly-authz-sign`，并与本地服务身份、实际方法和路径核对后建立可信上下文。缺少 `authz_verification` 或无法加载公钥时，服务不会开始业务监听。
+入站时，Envoy ext_authz 调用 authz 完成权限判定。业务 gRPC 入口默认验证本跳 `x-firefly-authz-sign`，并与本地服务身份、实际方法和路径核对后建立可信上下文。[免验签方法](../README.md#grpc-免验签方法)保留本地服务和实际入口信息，不建立可信用户或上一跳服务身份。缺少 `authz_verification` 或无法加载公钥时，服务不会开始业务监听。
 
 出站时，`go-micro/invocation.UnaryInvoker` 根据允许列表重新构造 metadata，按需继承用户凭证，用当前服务的凭证设置 `x-firefly-service-authority`，不转发上一跳 `x-firefly-authz-sign`。管理端 `/info` 只读取凭证状态，不返回凭证原文。

@@ -1,13 +1,17 @@
 package server
 
 import (
+	"errors"
 	"go-layout/internal/conf"
 
 	"github.com/fireflycore/go-consul/agent"
 )
 
-// NewSidecarAgent 基于 bootstrap 组装 go-consul/agent 主对象（watch/replay + register）。
+// NewSidecarAgent 组装服务身份和监听端口，由 SDK 初始化本机代理配置。
 func NewSidecarAgent(bootstrapConfig *conf.BootstrapConfig) (*agent.Agent, error) {
+	if bootstrapConfig == nil || bootstrapConfig.SidecarAgent == nil {
+		return nil, errors.New("sidecar_agent is required")
+	}
 	serviceOpts := &agent.ServiceOptions{
 		App:         bootstrapConfig.App,
 		Kernel:      bootstrapConfig.Kernel,
@@ -17,10 +21,7 @@ func NewSidecarAgent(bootstrapConfig *conf.BootstrapConfig) (*agent.Agent, error
 		ManagedPort: bootstrapConfig.ManagedPort,
 	}
 
-	// 复制 sidecar 配置，避免运行期回填默认值时污染 bootstrap 原对象。
-	sidecarCfg := *bootstrapConfig.SidecarAgent
-	// gateway.manifest.json 是服务能力唯一输入；GatewayManifestPath 为空时由 go-consul 使用默认路径。
-	return agent.New(serviceOpts, sidecarCfg)
+	return agent.New(serviceOpts, *bootstrapConfig.SidecarAgent)
 }
 
 // NewSidecarStatusProvider 暴露 sidecar 状态提供者给管理端口复用。

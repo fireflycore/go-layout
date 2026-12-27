@@ -13,4 +13,4 @@
 
 ## Proto 来源
 
-[Buf 配置](../buf.gen.yaml) 从 `buf.build/firefly/demo:main` 生成客户端和 Demo 服务代码。网关清单只包含 `acme.demo.` 下的服务。
+[Buf 配置](../buf.gen.yaml) 从 `buf.build/firefly/demo:main` 生成客户端和 Demo 服务代码。能力清单只包含 `acme.demo.` 下的服务。

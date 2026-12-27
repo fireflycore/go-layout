@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/fireflycore/go-consul/agent"
@@ -28,8 +29,14 @@ func (idleAuthority) Stop() {}
 func TestServerLifecycleLogs(t *testing.T) {
 	core, logs := observer.New(zap.InfoLevel)
 	log := logger.NewServerLogger(zap.New(core))
-	rpc := &GrpcServer{srv: grpc.NewServer(), lister: bufconn.Listen(1024)}
-	managed := &AppManagedServer{srv: &http.Server{}, lister: bufconn.Listen(1024)}
+	rpc := &GrpcServer{
+		srv:    grpc.NewServer(),
+		lister: bufconn.Listen(1024),
+	}
+	managed := &AppManagedServer{
+		srv:    &http.Server{},
+		lister: bufconn.Listen(1024),
+	}
 	s := NewAppServer(log, managed, rpc, &agent.Agent{},
 		&invocation.ConnectionManager{}, idleAuthority{})
 
@@ -74,7 +81,7 @@ func TestStartupFailureClosesListeners(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(cleanup)
-	sidecar := &agent.Agent{}
+	sidecar := testAgent(t, cfg, rpc)
 	authority := &failingAuthority{err: errors.New("refresh startup failed")}
 	managed, closeManaged, err := NewAppManagedServer(cfg, &telemetry.Providers{}, sidecar, authority)
 	if err != nil {
@@ -128,12 +135,17 @@ func TestListenerConstructionErrors(t *testing.T) {
 	}
 }
 
-func TestSidecarDefaultManifestPath(t *testing.T) {
+func TestSidecarDefaultCapabilityPath(t *testing.T) {
 	t.Chdir(t.TempDir())
-	cfg := &conf.BootstrapConfig{SidecarAgent: &agent.SidecarAgentConfig{}}
+	if _, err := NewSidecarAgent(&conf.BootstrapConfig{}); err == nil {
+		t.Fatal("missing sidecar_agent accepted")
+	}
+	cfg, _ := contextConfig(t)
+	initNode(t, cfg)
+	cfg.SidecarAgent = &agent.SidecarAgentConfig{CapabilityDigest: strings.Repeat("0", 64)}
 	_, err := NewSidecarAgent(cfg)
 	var pathErr *os.PathError
-	if !errors.As(err, &pathErr) || pathErr.Path != agent.DefaultGatewayManifestPath || !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("expected missing default gateway manifest, got %v", err)
+	if !errors.As(err, &pathErr) || pathErr.Path != agent.DefaultCapabilityPath || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected missing default capability, got %v", err)
 	}
 }

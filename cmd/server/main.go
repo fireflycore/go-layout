@@ -9,10 +9,12 @@ import (
 	"go.uber.org/zap"
 )
 
+// init 将进程时间统一为 UTC。
 func init() {
 	time.Local = time.UTC
 }
 
+// main 装配服务依赖并在进程退出时释放资源。
 func main() {
 	app, cleanup, err := wireApp()
 	if err != nil {

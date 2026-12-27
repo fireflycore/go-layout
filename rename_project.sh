@@ -18,7 +18,7 @@ if [[ $project =~ ^v([2-9]|[1-9][0-9]+)$ && $module == */* ]]; then
     parent=${module%/*}
     project=${parent##*/}
 fi
-if [[ ! $project =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
+if [[ ! $project =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
     echo 'Invalid project name.' >&2
     exit 1
 fi

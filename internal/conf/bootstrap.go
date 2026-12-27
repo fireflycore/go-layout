@@ -29,13 +29,13 @@ type BootstrapConfig struct {
 	// ManagedPort 管理端口。
 	ManagedPort uint `json:"managed_port"`
 
-	// SidecarAgent 保存 sidecar-agent 接管服务生命周期所需配置。
+	// SidecarAgent 是装配本机代理所需的必填配置，未指定的运行参数由 SDK 补齐。
 	SidecarAgent *agent.SidecarAgentConfig `json:"sidecar_agent"`
 
 	// AuthzVerification 保存服务侧本地验签 x-firefly-authz-sign 所需配置。
 	//
 	// 业务入口必须配置并成功加载 authz Ed25519 公钥；缺失时启动失败。
-	// 公共业务接口同样需要匿名或已认证的本跳证明，只有精确独立入口跳过验签。
+	// 健康检查默认免验签，可通过 skip_methods 追加精确的 gRPC 方法名。
 	AuthzVerification *authz.VerificationConfig `json:"authz_verification"`
 
 	// ServiceAuthority 保存服务间调用 service token 的主动刷新配置。

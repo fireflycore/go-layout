@@ -22,8 +22,10 @@ func TestNewTelemetryProviders(t *testing.T) {
 	})
 
 	cfg := &conf.BootstrapConfig{}
-	cfg.App.Id, cfg.App.Env = "demo", "test"
-	cfg.Service.Name, cfg.Service.Namespace = "demo", "example"
+	cfg.App.Id = "demo"
+	cfg.App.Env = "test"
+	cfg.Service.Name = "demo"
+	cfg.Service.Namespace = "example"
 	cfg.Telemetry.Metrics = true
 	providers, cleanup, err := NewTelemetryProviders(cfg, logger.NewServerLogger(zap.NewNop()))
 	if err != nil {

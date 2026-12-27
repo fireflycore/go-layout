@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	demo "go-layout/dep/protobuf/gen/acme/demo/v1"
 	"go-layout/internal/conf"
 	"go-layout/internal/service"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,11 +45,19 @@ func contextConfig(t *testing.T) (*conf.BootstrapConfig, ed25519.PrivateKey) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "authz-public.pem")
-	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0600); err != nil {
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{
+		Type:  "PUBLIC KEY",
+		Bytes: der,
+	}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &conf.BootstrapConfig{AuthzVerification: &authz.VerificationConfig{PublicKeyPath: path}}
-	cfg.App.Id, cfg.App.InstanceId = "local-service", "local-instance"
+	cfg := &conf.BootstrapConfig{
+		AuthzVerification: &authz.VerificationConfig{
+			PublicKeyPath: path,
+		},
+	}
+	cfg.App.Id = "local-service"
+	cfg.App.InstanceId = "local-instance"
 	cfg.Service.Name = "go-layout"
 	return cfg, private
 }
@@ -56,15 +66,39 @@ func contextConfig(t *testing.T) (*conf.BootstrapConfig, ed25519.PrivateKey) {
 func contextProof(t *testing.T, key ed25519.PrivateKey, app, method, path string) string {
 	t.Helper()
 	now := time.Now().Unix()
-	head, err := json.Marshal(map[string]string{"alg": "EdDSA", "typ": "JWT", "kid": "default"})
+	head, err := json.Marshal(map[string]string{
+		"alg": "EdDSA",
+		"typ": "JWT",
+		"kid": "default",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := json.Marshal(framework.AuthzSign{AuthzSignContext: framework.AuthzSignContext{
-		Issuer: authz.DefaultIssuer, SubjectId: "service-A", SubjectType: "service", SubjectAppId: "service-A", InvokeServiceAppId: "service-A",
-		Method: "GET", Path: "/demo", ServiceAppId: app, ServiceMethod: method, ServicePath: path,
-		Decision: "allow", DecisionId: "test-decision", IssuedAt: now, NotBefore: now, ExpiresAt: now + 60,
-	}, UserContext: &framework.UserContext{UserId: "user-1", AppId: "login-app", TenantId: "user-tenant", Session: "private-session"}})
+	body, err := json.Marshal(framework.AuthzSign{
+		AuthzSignContext: framework.AuthzSignContext{
+			Issuer:             authz.DefaultIssuer,
+			SubjectId:          "service-A",
+			SubjectType:        "service",
+			SubjectAppId:       "service-A",
+			InvokeServiceAppId: "service-A",
+			Method:             "GET",
+			Path:               "/demo",
+			ServiceAppId:       app,
+			ServiceMethod:      method,
+			ServicePath:        path,
+			Decision:           "allow",
+			DecisionId:         "test-decision",
+			IssuedAt:           now,
+			NotBefore:          now,
+			ExpiresAt:          now + 60,
+		},
+		UserContext: &framework.UserContext{
+			UserId:   "user-1",
+			AppId:    "login-app",
+			TenantId: "user-tenant",
+			Session:  "private-session",
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +119,9 @@ func TestBusinessVerificationRequiredAndBoundToActualEntry(t *testing.T) {
 	const path = "/acme.demo.v1.DemoService/GetDemoInfo"
 	for _, binding := range []string{"valid", "missing", "wrong-service", "wrong-method", "wrong-path"} {
 		t.Run(binding, func(t *testing.T) {
-			app, method, target := cfg.App.Id, "GRPC", path
+			app := cfg.App.Id
+			method := "GRPC"
+			target := path
 			switch binding {
 			case "wrong-service":
 				app = "other"
@@ -134,19 +170,58 @@ func TestBusinessVerificationRequiredAndBoundToActualEntry(t *testing.T) {
 			}
 		})
 	}
-	// 跳过列表是 FullMethod 精确匹配，不能变成健康方法前缀放行。
-	_, err = interceptor(context.Background(), nil, &grpc.UnaryServerInfo{FullMethod: health.Health_Check_FullMethodName + "Extra"}, func(context.Context, any) (any, error) { t.Fatal("prefix bypassed verifier"); return nil, nil })
-	if status.Code(err) != codes.Unauthenticated {
-		t.Fatal("unregistered prefix not rejected")
-	}
+	// 即使追加了免验签方法，启动时也必须加载公钥。
+	cfg.AuthzVerification.SkipMethods = []string{path}
 	cfg.AuthzVerification.PublicKeyPath = "missing-file"
 	if _, err := serviceContextOptions(cfg); err == nil {
 		t.Fatal("missing key accepted")
 	}
 }
 
+func TestConfiguredSkipMethods(t *testing.T) {
+	cfg, _ := contextConfig(t)
+	const business = demo.DemoService_GetDemoInfo_FullMethodName
+	const library = "/example.Probe/Status"
+	cfg.AuthzVerification.SkipMethods = []string{business, library, health.Health_Check_FullMethodName}
+	opts, err := serviceContextOptions(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interceptor := gm.NewServiceContextUnaryInterceptor(opts)
+	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(constant.UserId, "untrusted", constant.InvokePath, "/other.Service/Call"))
+	for _, path := range []string{business, library, health.Health_Check_FullMethodName, health.Health_List_FullMethodName} {
+		called := false
+		_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{FullMethod: path}, func(ctx context.Context, _ any) (any, error) {
+			called = true
+			c := framework.MustFromContext(ctx)
+			if c.ServicePath != path || c.UserContext != nil || c.AuthzSignContext != nil || c.InvokeAppId != "" || c.InvokePath != "" {
+				t.Fatalf("免验签入口 %s 丢失实际路径或建立了可信身份", path)
+			}
+			return nil, nil
+		})
+		if err != nil || !called {
+			t.Fatalf("免验签入口 %s 未执行，错误 %v", path, err)
+		}
+	}
+	for _, path := range []string{
+		business + "Extra",
+		library + "Extra",
+		health.Health_Check_FullMethodName + "Extra",
+		demo.DemoService_GetDemoList_FullMethodName,
+	} {
+		_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{FullMethod: path}, func(context.Context, any) (any, error) {
+			t.Fatalf("未配置的入口 %s 跳过了验签", path)
+			return nil, nil
+		})
+		if status.Code(err) != codes.Unauthenticated {
+			t.Fatalf("入口 %s 未拒绝无签名请求，错误 %v", path, err)
+		}
+	}
+}
+
 func TestTemplateHealthUnaryAndStreamRemainIndependent(t *testing.T) {
 	cfg, _ := contextConfig(t)
+	cfg.AuthzVerification.SkipMethods = []string{demo.DemoService_GetDemoInfo_FullMethodName}
 	server, cleanup, err := NewGrpcServer(logger.NewAccessLogger(zap.NewNop()), cfg, &service.DemoService{})
 	if err != nil {
 		t.Fatal(err)
@@ -155,15 +230,20 @@ func TestTemplateHealthUnaryAndStreamRemainIndependent(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- server.Serve() }()
 	t.Cleanup(func() {
-		server.Stop()
+		if err := server.Stop(context.Background()); err != nil {
+			t.Error(err)
+		}
 		if err := <-done; err != nil {
 			t.Error(err)
 		}
 	})
-	// 真实 TCP 回环验证生产构造函数，而不是仅检查 options 字段。
-	address := strings.Replace(server.Addr(), "[::]", "127.0.0.1", 1)
-	address = strings.Replace(address, "0.0.0.0", "127.0.0.1", 1)
-	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	// 回环请求直连本次测试的监听端口，避免受环境代理影响。
+	_, port, err := net.SplitHostPort(server.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := net.JoinHostPort("127.0.0.1", port)
+	conn, err := grpc.NewClient(address, grpc.WithNoProxy(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
 	}

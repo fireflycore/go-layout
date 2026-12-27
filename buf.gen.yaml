@@ -20,7 +20,7 @@ plugins:
     opt: paths=source_relative
   - local: protoc-gen-gateway-manifest
     out: dep/protobuf/gen
-    # gateway manifest 是单文件聚合产物，必须让 Buf 一次性把所有待生成 proto 传给插件。
+    # 聚合全部输入，只导出当前服务的业务方法和 HTTP 映射。
     strategy: all
     opt:
       - include_package_prefix=acme.demo.

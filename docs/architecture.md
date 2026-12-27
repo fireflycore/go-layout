@@ -125,7 +125,9 @@ func NewTransaction(manager *tx.Manager) tx.Transaction {
 服务启动时先读取本地引导配置，再调用 `config.LoadStoreConfig` 从 Consul Store 加载运行配置。模板默认只在启动时加载，运行期监听需另行接入 `Watcher.Watch`。
 
 ### 1. 引导配置 (Bootstrap)
-服务启动时先读取 `conf/bootstrap.json`，获取服务身份、监听端口、sidecar 与 telemetry 基础信息。`sidecar_agent` 是必填对象，使用本机默认地址和默认 manifest 路径时可填 `{}`。漏写或填 `null` 会在创建 Sidecar Agent 时触发 panic。
+服务启动时先读取 `conf/bootstrap.json`，获取服务身份、监听端口、sidecar 与 telemetry 基础信息。`sidecar_agent` 是必填对象。模板直接解引用配置指针，遗漏该对象或将其设为 `null` 会在装配时触发 panic。
+
+SDK 在配置副本上补齐默认值，管理地址默认为 `http://127.0.0.1:18600`，摘流宽限期默认为 `20s`。部署方独立下发发布清单中本服务的 `capability_digest`。SDK 将构建能力与节点身份绑定，按规范编码核对这个摘要。缺少能力文件、摘要缺失或不匹配时，SDK 返回装配错误。构建文件旁的 `capability.sha256` 仅供制品复核。
 
 ```json
 {
@@ -182,19 +184,20 @@ Demo 通过 `TableName()` 固定使用 `demo` 表。旧库若使用默认复数�
 
 当前模板以 `go-consul/agent.Agent` 作为裸机 sidecar-agent 桥接单入口：
 
-- `internal/server/register.go` 基于 `agent.ServiceOptions + gateway.manifest.json` 构造 `agent.Agent`，服务能力由 manifest-first 注册链路提供。
+- `internal/server/register.go` 基于 `agent.ServiceOptions + capability.json` 构造 `agent.Agent`，SDK 只登记已核对的摘要，获批方法由发布清单选择。
 - `internal/server/server.go` 通过 `Agent.ConfigureRun(...)` 注入业务 `Serve/Shutdown` 回调。
-- `cmd/server/app.go` 调用 `AppServer.Run(ctx)`。服务凭证开始后台刷新后，`Agent.Run(ctx)` 统一托管 gRPC、管理端口与 sidecar watch/replay。
+- `cmd/server/app.go` 调用 `AppServer.Run(ctx)`。本机注册的方法与构建能力核对通过后才启动凭证刷新，接着由 `Agent.Run(ctx)` 托管 gRPC、管理端口与 sidecar watch/replay。
 - 后续构造函数返回错误时，Wire 按构造顺序的逆序回收已创建的监听器、NATS、Redis、数据库连接池和[遥测](../internal/dep/telemetry.go)。正常退出时，`AppServer` 先处理在途请求，进程记录停机日志后再执行 Wire 的清理回调。
-- `internal/server/managed.go` 暴露 `/health`、`/ready`、`/info`、`/metrics`，其中 `/ready` 和 `/info` 会返回 `agent.Status` 摘要。`/info` 还通过 `NewServiceAuthorityStatusProvider` 实时读取凭证状态，不返回 Token 原文，也不改变 `/ready`。
+- `internal/server/managed.go` 暴露 `/health`、`/ready`、`/info`、`/metrics`。`/ready` 和 `/info` 每次请求都从 `Agent.Status()` 读取生效的管理地址、摘流宽限期、能力摘要和最近登记状态。断开连接、停止或最近回执未确认时 `/ready` 返回 503。`/info` 还通过 `NewServiceAuthorityStatusProvider` 实时读取凭证状态，不返回 Token 原文，也不改变 `/ready`。
 
 ## 服务上下文
 
-gRPC 服务端入口通过 `gm.NewServiceContextUnaryInterceptor(...)` 注入 `go-micro/service.Context`。
+gRPC 一元和流式拦截器共用 [serviceContextOptions](../internal/server/grpc.go) 的配置，向请求注入 `go-micro/service.Context`。
 
 - Service 校验请求并传递上下文。Biz 通过 `service.FromContext(ctx)` 读取可选身份，创建等必须有用户的操作使用 `service.RequireUserFromContext(ctx)`。
 - Biz/Data 层不再解析 gRPC metadata。
-- `authz_verification` 和 Ed25519 公钥是业务监听的前置条件。入口校验本跳 `x-firefly-authz-sign`，将 `service_app_id/service_method/service_path` 与本地身份及实际入口核对，不能用签名反填本地事实。
+- `authz_verification` 和 Ed25519 公钥是业务监听的前置条件。入口默认校验本跳 `x-firefly-authz-sign`，将 `service_app_id/service_method/service_path` 与本地身份及实际入口核对。
+- 模板将 `gm.HealthCheckMethods()` 和 `authz_verification.skip_methods` 合并为本服务的免验签列表。只有标准健康检查在核对构建能力时排除，其他免验签方法仍需声明。
 
 ## 出站调用与服务身份
 
@@ -207,5 +210,5 @@ gRPC 服务端入口通过 `gm.NewServiceContextUnaryInterceptor(...)` 注入 `g
 - **Bootstrap** 提供 `app/service` 身份、业务端口、管理端口、telemetry 与 sidecar-agent 基础信息。
 - **Conf Loader** 统一走 Consul Store 读取运行期配置，TLS 证书仅保留路径引用；`config` 具备热更新能力，但当前模板默认仅装配启动期加载。
 - **Agent** 统一托管业务服务运行和 sidecar-agent 生命周期，不再使用旧 `ServiceLifecycle/ManagedServer` 主线。
-- **Authz** 业务入口强制本地验签；服务凭证由 auth 服务签发。
+- **Authz** 业务入口默认本地验签，例外按完整方法名配置。服务凭证由 auth 服务签发。
 - **Makefile** 当前将 `generate/init/run/build/test` 明确拆分：`run` 只负责启动，生成与依赖整理需要显式执行 `make init`。

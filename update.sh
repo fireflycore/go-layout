@@ -4,13 +4,14 @@ cd "$(dirname "$0")"
 export GOWORK=off
 
 # 一次解析模板依赖和共用驱动，避免逐条升级时降级其他模块。
-# go-micro v1.7.7 沿用 SDK 默认资源的 Schema，本次统一使用 OTel SDK v1.47.0。
+# go-micro v1.8.0 沿用 SDK 默认资源的 Schema，本次统一使用 OTel SDK v1.47.0。
 go get \
     buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go@v1.36.12-20261204210525-474a40234d2e.2 \
     buf.build/go/protovalidate@v1.4.1 \
-    github.com/fireflycore/go-consul@v0.4.9 \
+    github.com/fireflycore/go-consul@v0.5.0 \
+    github.com/fireflycore/go-control-contract@v0.0.1 \
     github.com/fireflycore/go-event-driven@v0.1.7 \
-    github.com/fireflycore/go-micro@v1.7.7 \
+    github.com/fireflycore/go-micro@v1.8.0 \
     github.com/fireflycore/go-redis@v0.1.7 \
     github.com/fireflycore/go-utils@v0.3.11 \
     github.com/fireflycore/gormx@v1.1.4 \

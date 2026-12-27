@@ -46,7 +46,7 @@ func (ist *App) Run(ctx context.Context) error {
 	return ist.finishRun(ctx, ist.Server.Run(ctx))
 }
 
-// finishRun 仅在主动停机且本地清理成功时，将通知 sidecar 的连接错误降为告警。
+// 主动停机也保留未确认的下线错误，防止运维把退出误判为已安全注销。
 func (ist *App) finishRun(ctx context.Context, err error) error {
 	if ctx.Err() == context.Canceled && agent.IsShutdownConnectionError(err) {
 		ist.Logger.Warn("failed to notify sidecar during service shutdown",
@@ -54,7 +54,6 @@ func (ist *App) finishRun(ctx context.Context, err error) error {
 			zap.String("service_instance_id", ist.BootstrapConfig.App.InstanceId),
 			zap.Error(err),
 		)
-		err = nil
 	}
 	ist.Logger.Info("service stopped",
 		zap.String("service_name", ist.BootstrapConfig.Service.Name),

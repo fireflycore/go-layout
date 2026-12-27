@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	demo "go-layout/dep/protobuf/gen/acme/demo/v1"
@@ -19,6 +20,9 @@ import (
 	health "google.golang.org/grpc/health"
 	grpc_health_v1 "google.golang.org/grpc/health/grpc_health_v1"
 )
+
+// grpcShutdownTimeout 限制停机时等待在途请求完成的最长时间。
+const grpcShutdownTimeout = 5 * time.Second
 
 // GrpcServer 表示业务 gRPC 服务实例。
 type GrpcServer struct {
@@ -79,7 +83,7 @@ func NewGrpcServer(
 }
 
 // serviceContextOptions 绑定本地服务身份，实际 GRPC/FullMethod 始终由框架捕获。
-// 管理 HTTP 端口独立装配；健康 Check/List/Watch 仅精确跳过，不建立可信用户身份。
+// 健康检查默认免验签，服务可按完整方法名追加第三方库或业务接口。
 func serviceContextOptions(cfg *conf.BootstrapConfig) (gm.ServiceContextInterceptorOptions, error) {
 	if cfg.AuthzVerification == nil {
 		return gm.ServiceContextInterceptorOptions{}, fmt.Errorf("authz_verification is required for business entries")
@@ -90,17 +94,11 @@ func serviceContextOptions(cfg *conf.BootstrapConfig) (gm.ServiceContextIntercep
 		return gm.ServiceContextInterceptorOptions{}, err
 	}
 
-	skip := append(verification.AuthzSkipMethods,
-		grpc_health_v1.Health_Check_FullMethodName,
-		grpc_health_v1.Health_List_FullMethodName,
-		grpc_health_v1.Health_Watch_FullMethodName,
-	)
-
 	return gm.ServiceContextInterceptorOptions{
 		ServiceAppId:      cfg.App.Id,
 		ServiceInstanceId: cfg.App.InstanceId,
 		AuthzVerification: verification.AuthzVerification,
-		AuthzSkipMethods:  skip,
+		AuthzSkipMethods:  append(gm.HealthCheckMethods(), verification.AuthzSkipMethods...),
 	}, nil
 }
 
@@ -119,8 +117,14 @@ func (ist *GrpcServer) Addr() string {
 	return ist.lister.Addr().String()
 }
 
-// Stop 优先尝试优雅关闭，超时后再强制停止。
-func (ist *GrpcServer) Stop() {
+// Stop 等待在途请求完成，调用方取消或超过排空时限时强制关闭连接。
+func (ist *GrpcServer) Stop(ctx context.Context) error {
+	// 启动失败时 Serve 可能尚未接管监听器。
+	defer ist.lister.Close()
+	ctx, cancel := context.WithTimeout(ctx, grpcShutdownTimeout)
+	defer cancel()
+
+	// GracefulStop 会阻塞到所有流结束，长连接可能一直保持打开。
 	done := make(chan struct{})
 	go func() {
 		ist.srv.GracefulStop()
@@ -128,9 +132,9 @@ func (ist *GrpcServer) Stop() {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+		return nil
+	case <-ctx.Done():
 		ist.srv.Stop()
+		return fmt.Errorf("gRPC graceful shutdown: %w", ctx.Err())
 	}
-	// 启动失败时 Serve 可能尚未接管监听器。
-	_ = ist.lister.Close()
 }
