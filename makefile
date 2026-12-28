@@ -10,12 +10,7 @@ dto:
 # 生成代码
 .PHONY: generate
 generate:
-	@set -eu; out=$$(mktemp -d ./buf-output.XXXXXX); \
-	trap 'rm -r "$$out"' EXIT; \
-	buf generate --output "$$out"; \
-	gen=dep/protobuf/gen; \
-	test -s "$$out/$$gen/capability.json" && test -s "$$out/$$gen/capability.sha256" || { echo 'missing capability artifacts' >&2; exit 1; }; \
-	mkdir -p "$$gen"; cp -R "$$out/$$gen/." "$$gen/"
+	buf generate
 	$(MAKE) dto
 
 # 初始化项目

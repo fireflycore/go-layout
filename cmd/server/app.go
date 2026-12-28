@@ -7,7 +7,6 @@ import (
 	"net"
 	"strconv"
 
-	"github.com/fireflycore/go-consul/agent"
 	"github.com/fireflycore/go-micro/logger"
 	"go.uber.org/zap"
 )
@@ -26,10 +25,7 @@ type App struct {
 // Run 使用 SidecarAgent.Run 统一托管 gRPC、管理端口与 sidecar watch/replay，退出时自动收尾。
 func (ist *App) Run(ctx context.Context) error {
 	// 启动前先输出服务基础元信息，便于排查部署实例与监听地址。
-	status := ist.Server.SidecarAgent.Status()
 	ist.Logger.Info("starting service",
-		zap.Bool("sidecar_connected", status.Connected),
-		zap.Bool("sidecar_registered", status.Registered),
 		zap.String("service_endpoint", net.JoinHostPort("0.0.0.0", strconv.FormatUint(uint64(ist.BootstrapConfig.ServerPort), 10))),
 		zap.String("service_name", ist.BootstrapConfig.Service.Name),
 		zap.String("service_namespace", ist.BootstrapConfig.Service.Namespace),
@@ -46,19 +42,18 @@ func (ist *App) Run(ctx context.Context) error {
 	return ist.finishRun(ctx, ist.Server.Run(ctx))
 }
 
-// 主动停机也保留未确认的下线错误，防止运维把退出误判为已安全注销。
+// finishRun 只记录一次退出结果，保留下线阶段及所有并发失败。
 func (ist *App) finishRun(ctx context.Context, err error) error {
-	if ctx.Err() == context.Canceled && agent.IsShutdownConnectionError(err) {
-		ist.Logger.Warn("failed to notify sidecar during service shutdown",
-			zap.String("service_name", ist.BootstrapConfig.Service.Name),
-			zap.String("service_instance_id", ist.BootstrapConfig.App.InstanceId),
-			zap.Error(err),
-		)
-	}
-	ist.Logger.Info("service stopped",
+	fields := []zap.Field{
 		zap.String("service_name", ist.BootstrapConfig.Service.Name),
 		zap.String("service_instance_id", ist.BootstrapConfig.App.InstanceId),
-	)
+	}
+	// 只有主动取消本身属于正常退出，合并错误中还可能包含清理失败。
+	if err == nil || err == context.Canceled && ctx.Err() == context.Canceled {
+		ist.Logger.Info("service stopped", fields...)
+		return nil
+	}
+	ist.Logger.Error("service exited with error", append(fields, zap.Error(err))...)
 	return err
 }
 

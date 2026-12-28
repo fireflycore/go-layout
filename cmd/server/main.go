@@ -38,8 +38,7 @@ func main() {
 	)
 
 	// 进入统一托管运行入口，由 App.Run 负责 sidecar 生命周期和本地服务协同运行。
-	if err = app.Run(ctx); err != nil && err != context.Canceled {
-		app.Logger.Error("service exited with error", zap.Error(err))
+	if err = app.Run(ctx); err != nil {
 		panic(err)
 	}
 }

@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2
 	buf.build/go/protovalidate v1.4.1
-	github.com/fireflycore/go-consul v0.5.0
+	github.com/fireflycore/go-consul v0.5.1
 	github.com/fireflycore/go-control-contract v0.0.1
 	github.com/fireflycore/go-event-driven v0.1.7
 	github.com/fireflycore/go-micro v1.8.0

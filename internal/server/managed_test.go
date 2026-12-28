@@ -73,7 +73,7 @@ func TestManagedSidecarEffectiveConfig(t *testing.T) {
 		w := httptest.NewRecorder()
 		srv.srv.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		var body struct {
-			Sidecar sidecarStatus `json:"sidecar"`
+			Sidecar agent.ManagementStatus `json:"sidecar"`
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)

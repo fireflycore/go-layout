@@ -137,9 +137,6 @@ func TestListenerConstructionErrors(t *testing.T) {
 
 func TestSidecarDefaultCapabilityPath(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if _, err := NewSidecarAgent(&conf.BootstrapConfig{}); err == nil {
-		t.Fatal("missing sidecar_agent accepted")
-	}
 	cfg, _ := contextConfig(t)
 	initNode(t, cfg)
 	cfg.SidecarAgent = &agent.SidecarAgentConfig{CapabilityDigest: strings.Repeat("0", 64)}

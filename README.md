@@ -9,7 +9,7 @@
 
 ## v2 工具链
 
-基础库固定为 `go-control-contract v0.0.1`、`go-micro v1.8.0` 和 `go-consul v0.5.0`。本模板配套 protoc-gen-gateway-manifest `v0.1.0`、CLI `v0.2.0` 和 Sidecar `v0.2.0`。停机全量重部署时统一更新生成器、SDK、控制面及发布工具。按 [CLI 安装说明](https://github.com/fireflycore/cli/tree/v0.2.0)核对配套版本。激活和回退须使用联合包。
+基础库固定为 `go-control-contract v0.0.1`、`go-micro v1.8.0` 和 `go-consul v0.5.1`。本模板配套 protoc-gen-gateway-manifest `v0.1.0`、CLI `v0.2.0` 和 Sidecar `v0.2.0`。停机全量重部署时统一更新生成器、SDK、控制面及发布工具。按 [CLI 安装说明](https://github.com/fireflycore/cli/tree/v0.2.0)核对配套版本。激活和回退须使用联合包。
 
 安装配套生成工具后，从模板根目录执行以下命令。构建会先生成 Proto、DTO 和 Wire 代码。
 
@@ -85,7 +85,7 @@ go mod verify
 
 ### 常用命令
 
-- `make generate`: 执行 `buf generate` 在临时目录生成 Go 代码、`capability.json` 和 `capability.sha256`，确认两份制品均非空后复制，再生成 DTO
+- `make generate` 执行 `buf generate`，再生成 DTO。`buf.gen.yaml` 的 `clean: true` 会先清空 `dep/protobuf/gen`，再生成 Go 代码、`capability.json` 和 `capability.sha256`。该目录只放可重新生成的文件。
 - `make init`: 执行生成链路、`wire ./cmd/server` 和 `go mod tidy`
 - `make run`: 直接执行 `go run ./cmd/server`
 - `make build`: 先执行 `make init`，再注入 Git 提交号和 UTC 构建时间并编译服务。归档构建可传入 `GIT_COMMIT` 和 `BUILD_TIME`；无 Git 元数据时提交号默认为 `dev`
@@ -119,7 +119,7 @@ go mod verify
 
 ## Context 迁移边界
 
-当前模板使用 Go `1.27.3`，依赖 `go-micro v1.8.0`、`go-consul v0.5.0`、`go-redis v0.1.7`、`go-utils v0.3.11`、`gormx v1.1.4` 和 `go-event-driven v0.1.7`。签名协议沿用 `v1.7.3`，与更早的旧协议不兼容，须协调签发端及全部在线验签端一起切换或回退，不支持双读和缺字段回退。
+当前模板使用 Go `1.27.3`，依赖 `go-micro v1.8.0`、`go-consul v0.5.1`、`go-redis v0.1.7`、`go-utils v0.3.11`、`gormx v1.1.4` 和 `go-event-driven v0.1.7`。签名协议沿用 `v1.7.3`，与更早的旧协议不兼容，须协调签发端及全部在线验签端一起切换或回退，不支持双读和缺字段回退。
 
 Demo 通过[业务模型](internal/biz/model/demo.go)在用例和仓储间传递数据，GORM 实体仅在 Data 层使用。创建要求可信用户身份。缺少用户时，列表直接返回空分页，创建返回未认证错误。列表按用户和应用过滤，详情、更新、删除按主键定位，统计仅按可选状态过滤。实际服务需要按业务补充所有权和租户范围校验。
 
