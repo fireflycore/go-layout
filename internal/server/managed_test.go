@@ -65,9 +65,9 @@ func TestManagedSidecarEffectiveConfig(t *testing.T) {
 	}
 	t.Cleanup(cleanup)
 
-	digest := cfg.SidecarAgent.CapabilityDigest
+	digest := a.Node.BindingDigest
 	cfg.SidecarAgent.BaseURL = "http://127.0.0.1:18601"
-	cfg.SidecarAgent.CapabilityDigest = "changed"
+	a.Node.BindingDigest = "changed"
 	a.ConfigureRun(agent.SidecarAgentConfig{GracePeriod: "12s"})
 	for _, path := range []string{"/ready", "/info"} {
 		w := httptest.NewRecorder()
@@ -79,7 +79,7 @@ func TestManagedSidecarEffectiveConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := body.Sidecar
-		if got.BaseURL != agent.DefaultAdminBaseURL || got.GracePeriod != "12s" || got.CapabilityDigest != digest {
+		if got.BaseURL != agent.DefaultAdminBaseURL || got.GracePeriod != "12s" || got.BindingDigest != digest {
 			t.Errorf("%s 与实际生效的代理配置不符 %+v", path, got)
 		}
 	}
@@ -92,7 +92,7 @@ func TestSidecarStatusResponse(t *testing.T) {
 		state: agent.Status{
 			BaseURL:                    "http://127.0.0.1:18600",
 			GracePeriod:                "20s",
-			CapabilityDigest:           "digest",
+			BindingDigest:              "digest",
 			State:                      "Draining",
 			LeaseStatus:                "stopped",
 			AgentRunId:                 "run-1",
@@ -123,7 +123,7 @@ func TestSidecarStatusResponse(t *testing.T) {
 	// 保留 JSON 原始字段顺序，避免解码到 map 后丢失顺序信息。
 	const snapshot = `{
 		"connected": false, "registered": false, "state": "Draining", "lease_status": "stopped", "isolation_reason": "",
-		"agent_run_id": "run-1", "slot_generation": 7, "last_service_name": "demo", "last_service_port": 10500, "capability_digest": "digest",
+		"agent_run_id": "run-1", "slot_generation": 7, "last_service_name": "demo", "last_service_port": 10500, "binding_digest": "digest",
 		"stopping": true, "offline_action": "drain", "remote_confirmed": false, "grace_period": "20s",
 		"base_url": "http://127.0.0.1:18600", "last_connected_at": "2026-12-26T10:00:00Z", "last_disconnected_at": "2026-12-26T10:01:00Z", "disconnect_count": 2,
 		"last_event_type": "disconnected", "last_event_id": "event-3", "last_event_at": "2026-12-26T10:00:59Z",

@@ -51,10 +51,10 @@ github.com/envoyproxy/protoc-gen-validate v0.1.0/go.mod h1:iSmxcyjqTsJpI2R4NaDN7
 github.com/fatih/color v1.13.0/go.mod h1:kLAiJbzzSOZDVNGyDpeOxJ47H46qBXwg5ILebYFFOfk=
 github.com/fatih/color v1.19.0 h1:Zp3PiM21/9Ld6FzSKyL5c/BULoe/ONr9KlbYVOfG8+w=
 github.com/fatih/color v1.19.0/go.mod h1:zNk67I0ZUT1bEGsSGyCZYZNrHuTkJJB+r6Q9VuMi0LE=
-github.com/fireflycore/go-consul v0.5.1 h1:AAIIw/DNKsaONTs1+0RMgVe270fdKwxaHO+3kMgpQIM=
-github.com/fireflycore/go-consul v0.5.1/go.mod h1:EiB7lg9b3hr3Rs7ckPctsuiZbsjcrToefU5UIg6KKVs=
-github.com/fireflycore/go-control-contract v0.0.1 h1:f8itu2oDup2o1MpkJtNeONzyixQfOLRCAfJ4lvZ1jSw=
-github.com/fireflycore/go-control-contract v0.0.1/go.mod h1:88cP5guY2Wi1NfmprNTf/fBUCupW6er1H+MJuT5LExg=
+github.com/fireflycore/go-consul v0.6.0 h1:iy6dzvmgdaKw9kXTczps57tI8nZOdKa8CUclC7Ub1Sk=
+github.com/fireflycore/go-consul v0.6.0/go.mod h1:hmrDWTZ8J/hq8fUjbbyV3BGgX0Nx5z2jcbCBe7nPMo8=
+github.com/fireflycore/go-control-contract v0.1.0 h1:hnEKBRsFQ1cdtMgygD+RaQqHcvnav+YGHb/IdtfzrqU=
+github.com/fireflycore/go-control-contract v0.1.0/go.mod h1:+2L7eq6SNJbIfXVjYeaLKT74BdOWMqk/ef26j+cUV00=
 github.com/fireflycore/go-event-driven v0.1.7 h1:1juJadL6ZZYXQxOBS0jX8ziOvJyJ/7z5NqlovaFzzbk=
 github.com/fireflycore/go-event-driven v0.1.7/go.mod h1:Mk0K35FT4SOBQdAcPw8hCzYdcRyiLD5QINqpwfPwIso=
 github.com/fireflycore/go-micro v1.8.0 h1:B8b9ux91E0szuRTwKXadJKA+RX1EtGGhZnoFX7BEf/E=

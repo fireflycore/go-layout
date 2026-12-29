@@ -7,8 +7,6 @@ import (
 	"go-layout/internal/service"
 	"net"
 	"net/http"
-	"os"
-	"strings"
 	"testing"
 
 	"github.com/fireflycore/go-consul/agent"
@@ -135,14 +133,16 @@ func TestListenerConstructionErrors(t *testing.T) {
 	}
 }
 
-func TestSidecarDefaultCapabilityPath(t *testing.T) {
+func TestSidecarIdentity(t *testing.T) {
 	t.Chdir(t.TempDir())
 	cfg, _ := contextConfig(t)
 	initNode(t, cfg)
-	cfg.SidecarAgent = &agent.SidecarAgentConfig{CapabilityDigest: strings.Repeat("0", 64)}
-	_, err := NewSidecarAgent(cfg)
-	var pathErr *os.PathError
-	if !errors.As(err, &pathErr) || pathErr.Path != agent.DefaultCapabilityPath || !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("expected missing default capability, got %v", err)
+	cfg.SidecarAgent = &agent.SidecarAgentConfig{}
+	a, err := NewSidecarAgent(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Node.BindingDigest != a.Node.Binding().Digest() {
+		t.Fatal("incorrect deployment identity")
 	}
 }

@@ -36,8 +36,6 @@
   "managed_port": 10501,
   "sidecar_agent": {
     "base_url": "http://127.0.0.1:18600",
-    "capability_path": "dep/protobuf/gen/capability.json",
-    "capability_digest": "",
     "grace_period": "20s"
   }
 }

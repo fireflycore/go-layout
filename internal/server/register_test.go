@@ -6,18 +6,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/fireflycore/go-consul/agent"
-	"github.com/fireflycore/go-control-contract/routing"
 	"github.com/fireflycore/go-micro/invocation"
 	"github.com/fireflycore/go-micro/logger"
-	gm "github.com/fireflycore/go-micro/middleware/grpc"
 	"github.com/fireflycore/go-micro/telemetry"
 	"go-layout/internal/conf"
 	"go-layout/internal/service"
@@ -39,58 +34,11 @@ func initNode(t *testing.T, cfg *conf.BootstrapConfig) {
 	cfg.ServerPort = 10001
 }
 
-// 通过实际服务描述构造制品，避免在测试里再维护一份业务方法列表。
+// 使用实际注册的 gRPC 方法组装测试代理。
 func testAgent(t *testing.T, cfg *conf.BootstrapConfig, rpc *GrpcServer) *agent.Agent {
 	t.Helper()
 	initNode(t, cfg)
-	var paths []string
-	healthMethods := gm.HealthCheckMethods()
-	for name, info := range rpc.srv.GetServiceInfo() {
-		for _, m := range info.Methods {
-			path := "/" + name + "/" + m.Name
-			if !slices.Contains(healthMethods, path) {
-				paths = append(paths, path)
-			}
-		}
-	}
-	slices.Sort(paths)
-	methods := make([]routing.Method, len(paths))
-	for i, path := range paths {
-		methods[i].FullMethod = path
-	}
-	build := routing.BuildCapability{
-		Version:    routing.Version,
-		Protocol:   "grpc",
-		Methods:    methods,
-		HTTPRoutes: []routing.HTTPRoute{},
-	}
-	raw, err := build.Marshal()
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity := routing.ServiceIdentity{
-		Name:          cfg.Service.Name,
-		Type:          cfg.Service.Type,
-		Namespace:     cfg.Service.Namespace,
-		ClusterDomain: cfg.Service.ClusterDomain,
-		Port:          cfg.Service.Port,
-	}
-	c, err := build.Bind(identity.Binding(cfg.App.Id, build.Protocol))
-	if err != nil {
-		t.Fatal(err)
-	}
-	published, err := c.Marshal()
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "capability.json")
-	if err = os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	cfg.SidecarAgent = &agent.SidecarAgentConfig{
-		CapabilityPath:   path,
-		CapabilityDigest: routing.Digest(published),
-	}
+	cfg.SidecarAgent = &agent.SidecarAgentConfig{}
 	a, err := NewSidecarAgent(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -106,36 +54,28 @@ func TestRegistrationInputs(t *testing.T) {
 	}
 	defer cleanup()
 	a := testAgent(t, cfg, rpc)
-	if len(a.BusinessMethods()) == 0 {
+	if err = a.RegisterGRPC(rpc.srv.GetServiceInfo()); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Node.Methods) == 0 {
 		t.Fatal("missing business methods")
 	}
 	if cfg.SidecarAgent.BaseURL != "" || cfg.SidecarAgent.GracePeriod != "" {
 		t.Fatal("装配过程修改了原始启动配置")
 	}
-	if status := a.Status(); status.BaseURL != agent.DefaultAdminBaseURL || status.GracePeriod != "20s" || status.CapabilityDigest != cfg.SidecarAgent.CapabilityDigest {
-		t.Fatalf("SDK 默认配置或能力摘要不符 %+v", status)
+	if status := a.Status(); status.BaseURL != agent.DefaultAdminBaseURL || status.GracePeriod != "20s" || status.BindingDigest != a.Node.Binding().Digest() {
+		t.Fatalf("SDK 默认配置或身份摘要不符 %+v", status)
 	}
-	for _, mutate := range []func(*conf.BootstrapConfig){
-		func(c *conf.BootstrapConfig) { c.SidecarAgent.CapabilityDigest = "" },
-		func(c *conf.BootstrapConfig) { c.SidecarAgent.CapabilityDigest = strings.Repeat("0", 64) },
-		func(c *conf.BootstrapConfig) { c.Service.Name = "other" },
-		func(c *conf.BootstrapConfig) { c.Service.Port++ },
-		func(c *conf.BootstrapConfig) { c.Service.Namespace = "other" },
-		func(c *conf.BootstrapConfig) { c.App.Id = "other" },
-	} {
-		changed := *cfg
-		sc := *cfg.SidecarAgent
-		changed.SidecarAgent = &sc
-		mutate(&changed)
-		if _, err = NewSidecarAgent(&changed); err == nil {
-			t.Fatal("accepted mismatched registration")
-		}
+	cfg.Service.Name = "other"
+	other, err := NewSidecarAgent(cfg)
+	if err != nil || other.Node.BindingDigest == a.Node.BindingDigest {
+		t.Fatal("identity change not detected", err)
 	}
 }
 
 func TestMismatchClosesBeforeRegistration(t *testing.T) {
 	cfg, _ := contextConfig(t)
-	// 本地免验签不能让未声明的业务方法通过能力核对。
+	// 本地免验签不能让缺少协议定义的方法通过登记核对。
 	cfg.AuthzVerification.SkipMethods = []string{"/other.Service/Hidden"}
 	rpc, cleanup, err := NewGrpcServer(logger.NewAccessLogger(zap.NewNop()), cfg, &service.DemoService{})
 	if err != nil {

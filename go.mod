@@ -5,8 +5,7 @@ go 1.27.3
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2
 	buf.build/go/protovalidate v1.4.1
-	github.com/fireflycore/go-consul v0.5.1
-	github.com/fireflycore/go-control-contract v0.0.1
+	github.com/fireflycore/go-consul v0.6.0
 	github.com/fireflycore/go-event-driven v0.1.7
 	github.com/fireflycore/go-micro v1.8.0
 	github.com/fireflycore/go-redis v0.1.7
@@ -39,6 +38,7 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/fatih/color v1.19.0 // indirect
+	github.com/fireflycore/go-control-contract v0.1.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect

@@ -8,7 +8,6 @@ import (
 	"github.com/fireflycore/go-micro/authz"
 	"github.com/fireflycore/go-micro/invocation"
 	"github.com/fireflycore/go-micro/logger"
-	gm "github.com/fireflycore/go-micro/middleware/grpc"
 	"go.uber.org/zap"
 )
 
@@ -20,7 +19,7 @@ type AppServer struct {
 	ConnectionManager *invocation.ConnectionManager
 	// ManagedServer 暴露健康检查与管理接口，交给 sidecar-agent 生命周期统一托管。
 	ManagedServer *AppManagedServer
-	// SidecarAgent 登记能力摘要并托管进程生命周期。
+	// SidecarAgent 登记实例和方法并托管进程生命周期。
 	SidecarAgent *agent.Agent
 	// GrpcServer 承载业务 gRPC API。
 	GrpcServer *GrpcServer
@@ -59,8 +58,8 @@ func NewAppServer(
 func (s *AppServer) Run(ctx context.Context) error {
 	// 摘流期间的在途请求仍需要凭证，刷新任务由 shutdown 统一停止。
 	background := context.WithoutCancel(ctx)
-	// 在请求凭证和登记前确认二进制与构建能力一致，免验签方法也参与核对。
-	if err := gm.ValidateBusinessMethods(s.GrpcServer.srv.GetServiceInfo(), s.SidecarAgent.BusinessMethods()); err != nil {
+	// 在请求凭证和登记前冻结实际注册的方法，包含免验签入口。
+	if err := s.SidecarAgent.RegisterGRPC(s.GrpcServer.srv.GetServiceInfo()); err != nil {
 		return errors.Join(err, s.shutdown(background))
 	}
 	if err := s.ServiceAuthority.Start(background); err != nil {

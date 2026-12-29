@@ -9,13 +9,12 @@
 
 ## v2 工具链
 
-基础库固定为 `go-control-contract v0.0.1`、`go-micro v1.8.0` 和 `go-consul v0.5.1`。本模板配套 protoc-gen-gateway-manifest `v0.1.0`、CLI `v0.2.0` 和 Sidecar `v0.2.0`。停机全量重部署时统一更新生成器、SDK、控制面及发布工具。按 [CLI 安装说明](https://github.com/fireflycore/cli/tree/v0.2.0)核对配套版本。激活和回退须使用联合包。
+本版采用实例方法登记。配套的公共契约、SDK、控制面、模板和 CLI 需一起升级。本版使用 `go-control-contract v0.1.0` 和 `go-consul v0.6.0`，请关闭本地工作区后独立构建。
 
 安装配套生成工具后，从模板根目录执行以下命令。构建会先生成 Proto、DTO 和 Wire 代码。
 
 ```bash
 export GOWORK=off
-go install github.com/fireflycore/protoc-gen-gateway-manifest/cmd/protoc-gen-gateway-manifest@v0.1.0
 make build
 make test
 go mod verify
@@ -23,12 +22,12 @@ go mod verify
 
 本地替代远端 Buf 插件复建时，本轮使用 `protoc-gen-go v1.36.12`，与模块依赖对齐。旧版 `v1.31.0` 的生成代码仍会调用弃用的 `MessageInfo.Exporter`，导致 Staticcheck 报 SA1019。复建时从空生成目录开始，避免沿用旧代码。
 
-### 能力、登记与投递
+### 协议、登记与投递
 
-1. 在 `conf/bootstrap.json` 维护应用与服务配置。CLI 的 `--app-id` 和 `--service` 分别填写 `app.id` 和 `service.name`。`buf.gen.yaml` 只配置聚合策略与业务包筛选，插件从 Proto 生成 gRPC 能力。
-2. 将 `dep/protobuf/gen/capability.json` 与同批二进制打包，用 `capability.sha256` 复核构建文件。发布时传入 `--capability conf/bootstrap.json=dep/protobuf/gen/capability.json`。发布工具按服务名、命名空间、类型和集群域构造 DNS，逻辑端口取 `service.port`，实例监听端口取 `server_port`。身份变更后重新发布即可复用原构建文件。
-3. 发布方预置能力与清单后，从 `firefly release validate` 输出中选取本服务的 `capability_digest`，独立下发到 `sidecar_agent.capability_digest`。保留空值会阻止启动。构建文件摘要和整份发布清单摘要都不能填入此处。
-4. SDK 默认连接 `http://127.0.0.1:18600`。缺文件、错误摘要、非规范字节、绑定冲突会阻断装配。启动前核对实际注册的 gRPC 方法和构建能力，只排除标准健康检查 Check、List、Watch。多注册或少注册方法都会阻断启动。免验签方法也参与核对，实际放行范围由发布清单确定。
+1. 在 `conf/bootstrap.json` 维护应用与服务配置。使用 Buf 生成 Go 代码，在 gRPC 服务端注册实现。
+2. 发布方核对应用 ID、服务 DNS、逻辑端口和环境，通过 `firefly release build --service` 引入部署身份，预置身份和授权。命名空间的版本化 Descriptor 由协议仓提供。
+3. SDK 默认连接 `http://127.0.0.1:18600`。启动前用 `RegisterGRPC` 接收 `GetServiceInfo()` 的结果，结合进程内编译的定义计算签名。标准健康检查不参与业务登记。服务无需额外交付接口文件或注入摘要。
+4. 新增方法需单独授权。控制面只向实际登记该方法、协议签名相符且健康的实例投递。
 5. `/health` 报告进程存活。`/ready` 只在 SDK 仍连接、登记成功、代次有效、最近回执为 Serving 且租约已确认、尚未停止时返回 200，其余返回 503。心跳不会刷新健康状态。用 `/info` 核对运行轮次、代次、隔离原因和摘要。检查已激活代次、代理四类 ACK 和真实请求后才能判断业务可达。
 6. 取消运行上下文后，SDK 停止重登记并尝试摘流。`sidecar_agent.grace_period` 留空时，SDK 使用默认值 `20s`。业务端单独等待在途 RPC，最多 5 秒，超时强制停止并返回错误。随后关闭管理端、凭证刷新及出站连接，SDK 再尝试注销。下线未确认时保留错误。摘流宽限期不保证代理同步，断开 ADS 的旧代理仍可能投递。复用原地址前另行确认所有代理已撤销或隔离旧代理。
 
@@ -61,7 +60,7 @@ go mod verify
 
 3.  **生成代码、构建并验证**
 
-    准备 Go 1.27.3、Buf、`protoc-gen-gateway-manifest`、Goverter 和 Wire，确保能访问 BSR。生成物不入库，首次构建按上文准备配套模块和服务配置，先生成代码，再整理依赖。
+    准备 Go 1.27.3、Buf、Goverter 和 Wire，确保能访问 BSR。生成物不入库，首次构建按上文准备配套模块和服务配置，先生成代码，再整理依赖。
 
     ```bash
     GOWORK=off make build
@@ -85,13 +84,13 @@ go mod verify
 
 ### 常用命令
 
-- `make generate` 执行 `buf generate`，再生成 DTO。`buf.gen.yaml` 的 `clean: true` 会先清空 `dep/protobuf/gen`，再生成 Go 代码、`capability.json` 和 `capability.sha256`。该目录只放可重新生成的文件。
+- `make generate` 执行 `buf generate`，再生成 DTO。`buf.gen.yaml` 的 `clean: true` 会先清空 `dep/protobuf/gen`，再生成 Go 代码。该目录只放可重新生成的文件。
 - `make init`: 执行生成链路、`wire ./cmd/server` 和 `go mod tidy`
 - `make run`: 直接执行 `go run ./cmd/server`
 - `make build`: 先执行 `make init`，再注入 Git 提交号和 UTC 构建时间并编译服务。归档构建可传入 `GIT_COMMIT` 和 `BUILD_TIME`；无 Git 元数据时提交号默认为 `dev`
 - `make test`: 基于已生成代码运行 `go test -race -count=1 ./...` 和 `go vet ./...`
 
-模板只生成当前服务的代码和能力文件。namespace 级 descriptor 的生成与发布由 proto 仓库和 Firefly CLI 单独负责。
+模板只生成当前服务的代码。namespace 级 descriptor 的生成与发布由 proto 仓库和 Firefly CLI 单独负责。
 
 ### 裸机重启与停机
 
@@ -102,7 +101,7 @@ go mod verify
 ## 当前框架主线
 
 - `App.Run(ctx)` 通过 `AppServer.Run(ctx)` 启动服务凭证刷新，再交给 `agent.Agent.Run(ctx)` 托管 gRPC、管理端口和 sidecar watch/replay。
-- 服务注册：`internal/server/register.go` 使用 `agent.ServiceOptions` 组装 `agent.Agent`，登记仅附带能力摘要。
+- 服务注册：`internal/server/register.go` 使用 `agent.ServiceOptions` 组装 `agent.Agent`，按实际注册方法登记。
 - 管理端口：`internal/server/managed.go` 暴露 `/health`、`/ready`、`/info`、`/metrics`，并在 `/ready`、`/info` 输出 sidecar 状态摘要。`/info` 还提供 `build_info` 与 `service_authority`，按请求读取凭证装载、过期及刷新状态，不返回凭证原文，不参与就绪判定。
 - 服务上下文：gRPC unary/stream 入口注入 `go-micro/service.Context`；本地 AppId/InstanceId 来自配置，实际方法来自适配器。必须有用户的用例通过 `service.RequireUserFromContext` 读取用户；允许无用户的用例继续处理可选 `UserContext`。
 - 本地验签需要配置 `authz_verification`。除[免验签方法](#grpc-免验签方法)外，入口核对签名中的 `service_app_id/service_method/service_path` 与本地服务、实际方法和路径。管理 HTTP 端口独立装配。
@@ -119,7 +118,7 @@ go mod verify
 
 ## Context 迁移边界
 
-当前模板使用 Go `1.27.3`，依赖 `go-micro v1.8.0`、`go-consul v0.5.1`、`go-redis v0.1.7`、`go-utils v0.3.11`、`gormx v1.1.4` 和 `go-event-driven v0.1.7`。签名协议沿用 `v1.7.3`，与更早的旧协议不兼容，须协调签发端及全部在线验签端一起切换或回退，不支持双读和缺字段回退。
+当前模板使用 Go `1.27.3`，依赖 `go-micro v1.8.0`、`go-consul v0.6.0`、`go-redis v0.1.7`、`go-utils v0.3.11`、`gormx v1.1.4` 和 `go-event-driven v0.1.7`。签名协议沿用 `v1.7.3`，与更早的旧协议不兼容，须协调签发端及全部在线验签端一起切换或回退，不支持双读和缺字段回退。
 
 Demo 通过[业务模型](internal/biz/model/demo.go)在用例和仓储间传递数据，GORM 实体仅在 Data 层使用。创建要求可信用户身份。缺少用户时，列表直接返回空分页，创建返回未认证错误。列表按用户和应用过滤，详情、更新、删除按主键定位，统计仅按可选状态过滤。实际服务需要按业务补充所有权和租户范围校验。
 

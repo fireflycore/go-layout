@@ -17,7 +17,7 @@
 
 ## 快速开始
 
-正式依赖、配套生成器和摘要的准备步骤见[工具链说明](../README.md#v2-工具链)。
+正式依赖、代码生成和实例登记步骤见[工具链说明](../README.md#v2-工具链)。
 
 ### 1. 环境准备
 确保本地已安装以下工具：
@@ -25,7 +25,7 @@
 - **Buf** (用于 Proto 管理): `npm install -g @bufbuild/buf` 或参考官方文档
 - **Wire** (用于依赖注入): `go install github.com/google/wire/cmd/wire@latest`
 - **Goverter** (用于数据转换): `go install github.com/jmattheis/goverter/cmd/goverter@latest`
-- **Protoc-Gen-Go** 相关插件与 **protoc-gen-gateway-manifest** (参考 `buf.gen.yaml`)
+- **Protoc-Gen-Go** 相关插件(参考 `buf.gen.yaml`)
 
 ### 2. 初始化项目
 假设你要创建一个名为 `account-service` 的新服务：
@@ -44,7 +44,7 @@
    GOWORK=off make build
    GOWORK=off make test
    ```
-   也可传入完整模块路径，如 `example.com/team/account-service`。首次构建生成 Proto、能力清单、DTO 和 Wire 装配代码，再运行竞态测试与静态检查。
+   也可传入完整模块路径，如 `example.com/team/account-service`。首次构建生成 Go 协议代码、DTO 和 Wire 装配代码，再运行竞态测试与静态检查。
 
 3. **清理示例代码**
    `Demo` 模块仅供参考。在熟悉架构后，你可以：
@@ -74,10 +74,10 @@ make run
 
 ### Buf (Protobuf 管理)
 本项目不直接包含 `.proto` 文件，而是假设 Proto 定义在独立的仓库中管理（推荐做法）。
-- `buf.gen.yaml`: 定义了如何从 Proto 生成 Go 代码和 `capability.json`。
-- **生成代码**：通常通过 CI/CD 管道或脚本执行 `buf generate`，生成的 Go 代码和 `dep/protobuf/gen/capability.json` 位于 `dep/protobuf/gen`。
+- `buf.gen.yaml`: 定义了如何从 Proto 生成 Go 代码。
+- **生成代码**：通常通过 CI/CD 管道或脚本执行 `buf generate`，生成的 Go 代码位于 `dep/protobuf/gen`。
 - 模板不提供业务服务级 api-gateway descriptor 配置；namespace descriptor 的生成与发布由 proto 仓库和 Firefly CLI 负责。
-- **服务 token 客户端**：模板已生成 `acme.auth.token.v1` 客户端。生成器的 `include_package_prefix` 只覆盖当前业务服务包，不注册 auth 或 config 的能力。
+- **服务 token 客户端**：模板已生成 `acme.auth.token.v1` 客户端。SDK 从 gRPC 服务端的 `GetServiceInfo()` 获取登记方法。仅用作客户端的 auth、config 不会进入登记。
 
 ### Authz 与 Service Authority
 - 业务 gRPC 启动前必须加载 `authz_verification` 指定的 Ed25519 公钥。健康检查 Check、List、Watch 默认免验签，第三方库和业务方法可通过 [`skip_methods`](../README.md#grpc-免验签方法) 追加。管理 HTTP 端口独立。

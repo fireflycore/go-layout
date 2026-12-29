@@ -19,12 +19,6 @@ plugins:
   - remote: buf.build/protocolbuffers/go
     out: dep/protobuf/gen
     opt: paths=source_relative
-  - local: protoc-gen-gateway-manifest
-    out: dep/protobuf/gen
-    # 聚合全部输入，只导出当前服务的业务方法和 HTTP 映射。
-    strategy: all
-    opt:
-      - include_package_prefix=acme.demo.
 inputs:
   - module: buf.build/firefly/demo:main
     types:

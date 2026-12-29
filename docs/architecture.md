@@ -127,7 +127,7 @@ func NewTransaction(manager *tx.Manager) tx.Transaction {
 ### 1. 引导配置 (Bootstrap)
 服务启动时先读取 `conf/bootstrap.json`，获取服务身份、监听端口、sidecar 与 telemetry 基础信息。`sidecar_agent` 是必填对象。模板直接解引用配置指针，遗漏该对象或将其设为 `null` 会在装配时触发 panic。
 
-SDK 在配置副本上补齐默认值，管理地址默认为 `http://127.0.0.1:18600`，摘流宽限期默认为 `20s`。部署方独立下发发布清单中本服务的 `capability_digest`。SDK 将构建能力与节点身份绑定，按规范编码核对这个摘要。缺少能力文件、摘要缺失或不匹配时，SDK 返回装配错误。构建文件旁的 `capability.sha256` 仅供制品复核。
+SDK 在配置副本上补齐默认值，管理地址默认为 `http://127.0.0.1:18600`，摘流宽限期默认为 `20s`。SDK 从部署配置计算身份摘要。发布方先预置受信身份，实例注册时由本机代理独立核对。
 
 ```json
 {
@@ -184,11 +184,11 @@ Demo 通过 `TableName()` 固定使用 `demo` 表。旧库若使用默认复数�
 
 当前模板以 `go-consul/agent.Agent` 作为裸机 sidecar-agent 桥接单入口：
 
-- `internal/server/register.go` 基于 `agent.ServiceOptions + capability.json` 构造 `agent.Agent`，SDK 只登记已核对的摘要，获批方法由发布清单选择。
+- `internal/server/register.go` 基于 `agent.ServiceOptions` 构造 `agent.Agent`，SDK 登记身份和实际方法签名，获批方法由发布清单选择。
 - `internal/server/server.go` 通过 `Agent.ConfigureRun(...)` 注入业务 `Serve/Shutdown` 回调。
-- `cmd/server/app.go` 调用 `AppServer.Run(ctx)`。本机注册的方法与构建能力核对通过后才启动凭证刷新，接着由 `Agent.Run(ctx)` 托管 gRPC、管理端口与 sidecar watch/replay。
+- `cmd/server/app.go` 调用 `AppServer.Run(ctx)`。SDK 从本机注册的方法提取签名后才启动凭证刷新，接着由 `Agent.Run(ctx)` 托管 gRPC、管理端口与 sidecar watch/replay。
 - 后续构造函数返回错误时，Wire 按构造顺序的逆序回收已创建的监听器、NATS、Redis、数据库连接池和[遥测](../internal/dep/telemetry.go)。正常退出时，`AppServer` 先处理在途请求，进程记录停机日志后再执行 Wire 的清理回调。
-- `internal/server/managed.go` 暴露 `/health`、`/ready`、`/info`、`/metrics`。`/ready` 和 `/info` 每次请求都从 `Agent.Status()` 读取生效的管理地址、摘流宽限期、能力摘要和最近登记状态。断开连接、停止或最近回执未确认时 `/ready` 返回 503。`/info` 还通过 `NewServiceAuthorityStatusProvider` 实时读取凭证状态，不返回 Token 原文，也不改变 `/ready`。
+- `internal/server/managed.go` 暴露 `/health`、`/ready`、`/info`、`/metrics`。`/ready` 和 `/info` 每次请求都从 `Agent.Status()` 读取生效的管理地址、摘流宽限期、身份摘要和最近登记状态。断开连接、停止或最近回执未确认时 `/ready` 返回 503。`/info` 还通过 `NewServiceAuthorityStatusProvider` 实时读取凭证状态，不返回 Token 原文，也不改变 `/ready`。
 
 ## 服务上下文
 
@@ -197,7 +197,7 @@ gRPC 一元和流式拦截器共用 [serviceContextOptions](../internal/server/g
 - Service 校验请求并传递上下文。Biz 通过 `service.FromContext(ctx)` 读取可选身份，创建等必须有用户的操作使用 `service.RequireUserFromContext(ctx)`。
 - Biz/Data 层不再解析 gRPC metadata。
 - `authz_verification` 和 Ed25519 公钥是业务监听的前置条件。入口默认校验本跳 `x-firefly-authz-sign`，将 `service_app_id/service_method/service_path` 与本地身份及实际入口核对。
-- 模板将 `gm.HealthCheckMethods()` 和 `authz_verification.skip_methods` 合并为本服务的免验签列表。只有标准健康检查在核对构建能力时排除，其他免验签方法仍需声明。
+- 模板将 `gm.HealthCheckMethods()` 和 `authz_verification.skip_methods` 合并为本服务的免验签列表。只有标准健康检查在登记时排除，其他免验签方法照常登记。
 
 ## 出站调用与服务身份
 
