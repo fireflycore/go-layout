@@ -86,7 +86,7 @@ go mod verify
 ### 常用命令
 
 - `make generate` 执行 `buf generate`，再生成 DTO。`buf.gen.yaml` 的 `clean: true` 会先清空 `dep/protobuf/gen`，再生成 Go 代码。该目录只放可重新生成的文件。
-- `make init`: 执行生成链路、`wire ./cmd/server` 和 `go mod tidy`
+- `make init` 先执行 `make generate`，再用 `go mod tidy` 整理依赖，最后运行 `wire ./cmd/server`。
 - `make run`: 直接执行 `go run ./cmd/server`
 - `make build`: 先执行 `make init`，再注入 Git 提交号和 UTC 构建时间并编译服务。归档构建可传入 `GIT_COMMIT` 和 `BUILD_TIME`；无 Git 元数据时提交号默认为 `dev`
 - `make test`: 基于已生成代码运行 `go test -race -count=1 ./...` 和 `go vet ./...`
@@ -113,7 +113,7 @@ go mod verify
 
 ## 基础依赖升级
 
-[升级脚本](update.sh)已固定三个基础库的正式依赖。按项目流程生成 Proto、DTO 和 Wire 文件后，再执行 `GOWORK=off go mod tidy` 和 `GOWORK=off go mod verify`。生成前整理依赖可能移除仅由生成代码引用的模块。
+[升级脚本](update.sh)已固定三个基础库的正式依赖。升级后执行 `GOWORK=off make init`，再执行 `GOWORK=off go mod verify`。先生成 Proto 和 DTO，再整理依赖，可以保留仅由这些生成文件引用的模块。
 
 当前模板使用 `go-micro v1.8.0` 和 OpenTelemetry SDK `v1.47.0`。从 `go-micro v1.7.6` 升级时请先更新 go-micro，再升级 SDK。旧版固定的资源 Schema 与 SDK `v1.48.0` 的默认资源冲突，可能导致启动失败。新版沿用 SDK 默认资源的 Schema。调整遥测依赖后，在完成代码生成的模板根目录执行 `GOWORK=off go test -count=1 ./internal/dep github.com/fireflycore/go-micro/telemetry`，验证资源初始化和指标导出。
 

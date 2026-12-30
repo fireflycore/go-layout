@@ -16,8 +16,8 @@ generate:
 # 初始化项目
 .PHONY: init
 init: generate
-	wire ./cmd/server
 	go mod tidy
+	wire ./cmd/server
 
 # 运行项目
 .PHONY: run
