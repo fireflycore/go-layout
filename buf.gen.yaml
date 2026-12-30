@@ -13,6 +13,9 @@ managed:
     - file_option: go_package_prefix
       value: go-layout/dep/protobuf/gen
 plugins:
+  - local: protoc-gen-gateway-manifest
+    out: dep/protobuf/gen
+    opt: paths=source_relative,include_package_prefix=acme.demo.
   - remote: buf.build/grpc/go
     out: dep/protobuf/gen
     opt: paths=source_relative
